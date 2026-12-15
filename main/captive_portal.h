@@ -23,6 +23,8 @@ typedef struct {
     bool            window_open;
     uint32_t        window_left_s;
     bool            auto_window;
+    bool            tunnel_up;     /* as of the latest check */
+    uint32_t        checks;        /* checks finished since boot */
     char            portal_url[CAPTIVE_URL_MAX];       /* "" when unknown */
     char            probe_url[CAPTIVE_PROBE_URL_MAX];  /* "" = built-in probes */
 } captive_info_t;

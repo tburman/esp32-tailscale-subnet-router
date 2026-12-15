@@ -471,6 +471,8 @@ static cJSON *captive_to_json(void)
     cJSON_AddBoolToObject  (o, "window_open",   ci.window_open);
     cJSON_AddNumberToObject(o, "window_left_s", ci.window_left_s);
     cJSON_AddBoolToObject  (o, "auto_window",   ci.auto_window);
+    cJSON_AddBoolToObject  (o, "tunnel_up",     ci.tunnel_up);
+    cJSON_AddNumberToObject(o, "checks",        ci.checks);
     cJSON_AddStringToObject(o, "portal_url",    ci.portal_url);
     cJSON_AddStringToObject(o, "probe_url",     ci.probe_url);
     return o;

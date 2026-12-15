@@ -58,6 +58,7 @@ static captive_logic_t   s_logic;                          /* under s_mux */
 static char              s_probe_url[CAPTIVE_PROBE_URL_MAX]; /* under s_mux */
 static uint32_t          s_uplink_epoch;                   /* under s_mux */
 static bool              s_tunnel_up;                      /* under s_mux */
+static uint32_t          s_checks;                         /* under s_mux */
 static volatile bool     s_bypass;                         /* read per packet */
 static volatile uint32_t s_bypass_ends_ms;                 /* ditto, low 32 bits */
 
@@ -297,6 +298,7 @@ static void captive_task(void *arg)
         bool stale = epoch != s_uplink_epoch;
         if (!stale) {
             s_tunnel_up = tunnel_up;
+            s_checks++;
             captive_logic_probe(&s_logic, r, url, tunnel_up, now_ms());
             captive_logic_tick(&s_logic, now_ms());
             publish_locked();
@@ -379,6 +381,8 @@ void captive_portal_get(captive_info_t *out)
     out->window_open   = s_logic.window_open;
     out->window_left_s = (s_logic.window_open && left > 0) ? (uint32_t)(left / 1000) : 0;
     out->auto_window   = s_logic.auto_window;
+    out->tunnel_up     = s_tunnel_up;
+    out->checks        = s_checks;
     strlcpy(out->portal_url, s_logic.portal_url, sizeof out->portal_url);
     strlcpy(out->probe_url, s_probe_url, sizeof out->probe_url);
     xSemaphoreGive(s_mux);

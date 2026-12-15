@@ -461,6 +461,9 @@
     /* =====================================================================
        COMPONENT — BADGE / TAG
        ===================================================================== */
+    .label-stack { display: inline-grid; justify-items: center; }
+    .label-stack > * { grid-area: 1 / 1; }
+
     .badge {
       display: inline-flex;
       align-items: center;
@@ -1917,10 +1920,16 @@
             page directly for up to 10 minutes. <strong>While it is open their traffic is not protected by the exit
             node.</strong> It closes by itself once the internet works.
           </p>
-          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;">
-            <button class="btn btn-secondary btn-md" type="button" id="net-captive-toggle">Open sign-in window</button>
-            <button class="btn btn-ghost btn-md" type="button" id="net-captive-recheck">Check again</button>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+            <!-- Both labels share one grid cell, so the button keeps its width when the label flips. -->
+            <button class="btn btn-secondary btn-md" type="button" id="net-captive-toggle">
+              <span class="label-stack"><span id="net-captive-open-label">Open sign-in window</span><span id="net-captive-close-label" style="visibility:hidden;">Close sign-in window</span></span>
+            </button>
+            <button class="btn btn-ghost btn-md" type="button" id="net-captive-recheck">
+              <span class="label-stack"><span id="net-captive-recheck-label">Check again</span><span id="net-captive-checking-label" style="visibility:hidden;">Checking…</span></span>
+            </button>
           </div>
+          <p class="form-hint" id="net-captive-status" role="status" style="margin:0 0 0.75rem 0; min-height:2.6em;"></p>
           <div class="form-group">
             <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
               <input type="checkbox" id="net-captive-auto"> Open the window automatically when a sign-in page is found
@@ -3565,13 +3574,17 @@
       document.getElementById('captive-close').style.display  = c.window_open ? '' : 'none';
       document.getElementById('captive-banner').style.display = title ? 'flex' : 'none';
 
+      /* The badge keeps to the short state names: a longer one wraps the
+       * card header on a phone and the whole card jumps. */
       var lab   = CAPTIVE_LABEL[c.state] || ['—', 'badge-neutral'];
       var badge = document.getElementById('net-captive-badge');
       badge.className   = 'badge ' + lab[1];
-      badge.textContent = lab[0] + (c.window_open ? ' · window open' : '');
-      var toggle = document.getElementById('net-captive-toggle');
-      toggle.textContent = c.window_open ? 'Close sign-in window' : 'Open sign-in window';
-      toggle.disabled    = c.state === 'offline';
+      badge.textContent = lab[0];
+      document.getElementById('net-captive-status').textContent = captiveStatusText(c);
+      document.getElementById('net-captive-open-label').style.visibility  = c.window_open ? 'hidden' : '';
+      document.getElementById('net-captive-close-label').style.visibility = c.window_open ? '' : 'hidden';
+      document.getElementById('net-captive-toggle').disabled = c.state === 'offline';
+      document.getElementById('net-captive-recheck').disabled = c.state === 'offline' || s_captive_rechecking;
       /* Leave unsaved edits alone when a background refresh lands. */
       if (document.getElementById('net-captive-save').disabled) {
         document.getElementById('net-captive-auto').checked = !!c.auto_window;
@@ -3581,6 +3594,64 @@
       /* Follow along closely only while something is going on. */
       clearTimeout(s_captive_timer);
       if (title || c.state === 'checking') s_captive_timer = setTimeout(loadCaptive, 5000);
+    }
+
+    /* One line under the buttons that always says what is going on, so
+     * both buttons visibly do something even when the state stays put. */
+    function captiveStatusText(c) {
+      if (c.window_open) {
+        var min = Math.max(1, Math.ceil(c.window_left_s / 60));
+        return 'Sign-in window open for ' + min + ' more min.' + (s_captive_exit
+          ? ' Until it closes, your devices bypass the exit node.'
+          : ' Your devices can reach the sign-in page directly.');
+      }
+      switch (c.state) {
+      case 'offline':  return 'Not connected to a Wi-Fi network.';
+      case 'checking': return 'Checking whether this Wi-Fi needs a sign-in…';
+      case 'portal':   return 'This Wi-Fi needs a sign-in. Open the window, then sign in on the page your device shows.';
+      case 'no_internet':
+        return 'No internet, and no sign-in page found.';
+      case 'online':
+        if (s_captive_exit && !c.tunnel_up)
+          return 'The internet works, but the tunnel to the exit node is not up yet.';
+        return 'The internet works' + (s_captive_exit ? ' and goes through the exit node' : '') +
+          '. Nothing to sign in to.';
+      }
+      return '';
+    }
+
+    var s_captive_rechecking = false;
+    function setRechecking(on) {
+      s_captive_rechecking = on;
+      document.getElementById('net-captive-recheck').disabled = on || s_captive.state === 'offline';
+      document.getElementById('net-captive-recheck-label').style.visibility  = on ? 'hidden' : '';
+      document.getElementById('net-captive-checking-label').style.visibility = on ? '' : 'hidden';
+    }
+
+    /* Wait for a check that finished after this moment (the counter moves),
+     * then say what it found, even when nothing changed. */
+    function recheckCaptive() {
+      var before = s_captive.checks;
+      var deadline = Date.now() + 20000;
+      setRechecking(true);
+      function poll() {
+        apiFetch('/api/captive')
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (c) {
+            if (c.checks === before && Date.now() < deadline) { setTimeout(poll, 1000); return; }
+            setRechecking(false);
+            applyCaptive(c);
+            if (c.checks === before) {
+              showToast('error', 'Wi-Fi sign-in', 'The check did not finish. Try again in a moment.', 5000);
+              return;
+            }
+            var lab = CAPTIVE_LABEL[c.state] || ['—'];
+            showToast(c.state === 'online' ? 'success' : 'info', 'Checked just now', lab[0], 3000);
+          })
+          .catch(function (e) { setRechecking(false); captiveError(e); });
+      }
+      postCaptive({ action: 'recheck' }).then(function () { setTimeout(poll, 1000); })
+        .catch(function (e) { setRechecking(false); captiveError(e); });
     }
 
     function loadCaptive() {
@@ -3630,7 +3701,7 @@
       postCaptive({ action: s_captive.window_open ? 'close' : 'open' }).catch(captiveError);
     });
     document.getElementById('net-captive-recheck').addEventListener('click', function () {
-      postCaptive({ action: 'recheck' }).then(function () { setTimeout(loadCaptive, 2000); }).catch(captiveError);
+      recheckCaptive();
     });
     ['net-captive-auto', 'net-captive-url'].forEach(function (id) {
       document.getElementById(id).addEventListener('input', function () {
