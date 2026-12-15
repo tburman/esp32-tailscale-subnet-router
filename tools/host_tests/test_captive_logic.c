@@ -38,10 +38,31 @@ static void test_classify(void)
     CHECK(classify("HTTP/1.1 20", u, sizeof u) == CAPTIVE_PROBE_FAILED);
     CHECK(classify("SSH-2.0-OpenSSH_9.9", u, sizeof u) == CAPTIVE_PROBE_FAILED);
     CHECK(classify("HTTP/1.1 302 Found\r\nLocation: http://a.example/x", u, sizeof u) == CAPTIVE_PROBE_PORTAL);
+    CHECK(u[0] == '\0');   /* the rest of the URL may be missing */
 
     /* A Location in the body is not a header. */
     classify("HTTP/1.1 302 Found\r\nServer: x\r\n\r\nLocation: http://body.example/\r\n", u, sizeof u);
     CHECK(u[0] == '\0');
+}
+
+/* openNDS packs the whole session into the redirect, 633 characters on a real
+ * network. */
+static void test_long_portal_url(void)
+{
+    char want[700], resp[1024], u[CAPTIVE_URL_MAX];
+    int n = snprintf(want, sizeof want, "http://status.client:2050/opennds_preauth/?fas=");
+    memset(want + n, 'A', sizeof want - 1 - n);
+    want[sizeof want - 1] = '\0';
+    snprintf(resp, sizeof resp, "HTTP/1.1 307 Temporary Redirect\r\nConnection: close\r\n"
+             "Location: %s\r\nContent-Length: 1024\r\n\r\n", want);
+    CHECK(classify(resp, u, sizeof u) == CAPTIVE_PROBE_PORTAL);
+    CHECK(strcmp(u, want) == 0);
+
+    captive_logic_t l;
+    captive_logic_init(&l, false);
+    captive_logic_uplink(&l, true);
+    captive_logic_probe(&l, CAPTIVE_PROBE_PORTAL, u, false, 0);
+    CHECK(strcmp(l.portal_url, want) == 0);
 }
 
 static void test_unsafe_urls(void)
@@ -219,6 +240,7 @@ static void test_auto_windows_are_limited(void)
 int main(void)
 {
     test_classify();
+    test_long_portal_url();
     test_unsafe_urls();
     test_sign_in_flow();
     test_window_is_bounded();

@@ -10,7 +10,7 @@
 /* ───────────────────── Probe classification ───────────────────── */
 
 /* Find a header's value in the header block. Returns its start and sets *vlen,
- * or NULL. `head` points at the status line, `end` just past the headers. */
+ * or NULL. A last line without its newline was cut off and does not count. `head` points at the status line, `end` just past the headers. */
 static const char *find_header(const char *head, const char *end,
                                const char *name, size_t *vlen)
 {
@@ -18,7 +18,8 @@ static const char *find_header(const char *head, const char *end,
     const char *line = memchr(head, '\n', (size_t)(end - head));
     while (line && ++line < end) {
         const char *eol = memchr(line, '\n', (size_t)(end - line));
-        const char *stop = eol ? eol : end;
+        if (!eol) return NULL;
+        const char *stop = eol;
         if ((size_t)(stop - line) > nlen && line[nlen] == ':' &&
             strncasecmp(line, name, nlen) == 0) {
             const char *v = line + nlen + 1;

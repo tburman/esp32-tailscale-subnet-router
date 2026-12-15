@@ -12,7 +12,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CAPTIVE_URL_MAX 384
+/* Portals pack client, gateway and original address into the redirect: openNDS
+ * alone sends over 600 characters. */
+#define CAPTIVE_URL_MAX 1024
 
 /* Longest time one sign-in window stays open. The window lets client traffic
  * leave outside the tunnel, so it must end by itself even when nobody

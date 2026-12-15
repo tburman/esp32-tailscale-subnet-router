@@ -36,7 +36,7 @@ static const char *TAG = "captive";
 #define KEY_PROBE_URL  "cp_url"
 
 #define PROBE_TIMEOUT_MS      5000
-#define PROBE_RESP_MAX        1536
+#define PROBE_RESP_MAX        (CAPTIVE_URL_MAX + 2048)   /* redirect plus other headers */
 
 /* Time between probes. Short while someone may be signing in, so the window
  * closes within seconds of success; long once online, where a probe only has
