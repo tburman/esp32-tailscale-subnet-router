@@ -4193,12 +4193,20 @@ static esp_err_t system_diag_handler(httpd_req_t *req)
         TaskStatus_t *arr = malloc(sizeof(TaskStatus_t) * n);
         cJSON *tasks = cJSON_CreateArray();
         if (arr) {
+            /* rt is the task's cumulative run time in esp_timer microseconds
+             * (a 32-bit counter, so it wraps every ~71 min); two samples and
+             * the rt_now_us delta between them give per-task CPU load. core is
+             * the pinned core, or -1 for an unpinned task. */
             UBaseType_t got = uxTaskGetSystemState(arr, n, NULL);
+            cJSON_AddNumberToObject(root, "rt_now_us", (double)esp_timer_get_time());
             for (UBaseType_t i = 0; i < got; i++) {
                 cJSON *t = cJSON_CreateObject();
+                BaseType_t core = xTaskGetCoreID(arr[i].xHandle);
                 cJSON_AddStringToObject(t, "name",     arr[i].pcTaskName ? arr[i].pcTaskName : "?");
                 cJSON_AddNumberToObject(t, "prio",     arr[i].uxCurrentPriority);
                 cJSON_AddNumberToObject(t, "stack_hwm", arr[i].usStackHighWaterMark);
+                cJSON_AddNumberToObject(t, "rt",       arr[i].ulRunTimeCounter);
+                cJSON_AddNumberToObject(t, "core",     core == tskNO_AFFINITY ? -1 : core);
                 const char *st = "?";
                 switch (arr[i].eCurrentState) {
                     case eRunning:   st = "running";   break;
