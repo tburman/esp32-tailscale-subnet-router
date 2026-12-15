@@ -38,6 +38,8 @@
 #include "mac_deny.h"
 #include "reset_history.h"
 #include "ota.h"
+#include "captive_portal.h"
+#include "wifi_scan_hold.h"
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
@@ -108,6 +110,9 @@ static bool  request_authenticated(httpd_req_t *req);
 static void  ip4_hbo_to_str(uint32_t hbo, char *out, size_t out_size);
 static char *device_name_dup(void);
 static int   subnet_mask_prefix_len(uint32_t mask_nbo);
+
+static esp_err_t recv_body(httpd_req_t *req, char *buf, size_t buf_size, int *out_len);
+static cJSON *captive_to_json(void);
 
 static esp_err_t require_auth(httpd_req_t *req)
 {
@@ -309,6 +314,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(sta, "bytes_in",  (double)netif_hooks_get_sta_bytes_in());
     cJSON_AddNumberToObject(sta, "bytes_out", (double)netif_hooks_get_sta_bytes_out());
     cJSON_AddItemToObject(root, "sta", sta);
+    cJSON_AddItemToObject(root, "captive", captive_to_json());
 
     /* AP (downlink) — SSID + channel from live wifi_config, MAC, clients, IP. */
     cJSON *ap = cJSON_CreateObject();
@@ -453,6 +459,95 @@ static const httpd_uri_t uri_status = {
     .method   = HTTP_GET,
     .handler  = status_handler,
     .user_ctx = NULL,
+};
+
+/* Captive-portal state, shared by /api/status and /api/captive. */
+static cJSON *captive_to_json(void)
+{
+    captive_info_t ci;
+    captive_portal_get(&ci);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "state",         captive_state_name(ci.state));
+    cJSON_AddBoolToObject  (o, "window_open",   ci.window_open);
+    cJSON_AddNumberToObject(o, "window_left_s", ci.window_left_s);
+    cJSON_AddBoolToObject  (o, "auto_window",   ci.auto_window);
+    cJSON_AddStringToObject(o, "portal_url",    ci.portal_url);
+    cJSON_AddStringToObject(o, "probe_url",     ci.probe_url);
+    return o;
+}
+
+static esp_err_t captive_send(httpd_req_t *req)
+{
+    cJSON *o = captive_to_json();
+    char *body = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!body) { httpd_resp_send_500(req); return ESP_FAIL; }
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr(req, body);
+    free(body);
+    return err;
+}
+
+static esp_err_t captive_get_handler(httpd_req_t *req)
+{
+    if (require_auth(req) != ESP_OK) return ESP_FAIL;
+    return captive_send(req);
+}
+
+/* POST /api/captive — any of:
+ *   {"action":"open"|"close"|"recheck", "auto_window":bool, "probe_url":str}
+ * Answers with the resulting state. */
+static esp_err_t captive_post_handler(httpd_req_t *req)
+{
+    if (require_auth(req) != ESP_OK) return ESP_FAIL;
+    char buf[512];
+    if (recv_body(req, buf, sizeof buf, NULL) != ESP_OK) return ESP_FAIL;
+    cJSON *root = cJSON_Parse(buf);
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+        return ESP_FAIL;
+    }
+
+    const char *bad = NULL;
+    esp_err_t err = ESP_OK;
+    const cJSON *url = cJSON_GetObjectItem(root, "probe_url");
+    if (cJSON_IsString(url)) {
+        err = captive_portal_set_probe_url(url->valuestring);
+        if (err == ESP_ERR_INVALID_ARG) bad = "The check address must be a plain http:// URL";
+    }
+    const cJSON *aw = cJSON_GetObjectItem(root, "auto_window");
+    if (!bad && err == ESP_OK && cJSON_IsBool(aw)) err = captive_portal_set_auto(cJSON_IsTrue(aw));
+
+    const cJSON *act = cJSON_GetObjectItem(root, "action");
+    if (!bad && err == ESP_OK && cJSON_IsString(act)) {
+        if (strcmp(act->valuestring, "open") == 0) {
+            if (!captive_portal_open()) bad = "no uplink";
+        } else if (strcmp(act->valuestring, "close") == 0) {
+            captive_portal_close();
+        } else if (strcmp(act->valuestring, "recheck") == 0) {
+            captive_portal_recheck();
+        } else {
+            bad = "unknown action";
+        }
+    }
+    cJSON_Delete(root);
+
+    if (bad) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
+        return ESP_FAIL;
+    }
+    if (err != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return captive_send(req);
+}
+
+static const httpd_uri_t uri_captive_get = {
+    .uri = "/api/captive", .method = HTTP_GET, .handler = captive_get_handler,
+};
+static const httpd_uri_t uri_captive_post = {
+    .uri = "/api/captive", .method = HTTP_POST, .handler = captive_post_handler,
 };
 
 /* Helper: read NVS string and attach to obj if non-empty. Frees the buffer. */
@@ -1186,6 +1281,7 @@ static void scan_done_event(void *arg, esp_event_base_t base, int32_t id, void *
     s_scan_done_ms = (uint32_t)(esp_timer_get_time() / 1000);
     s_scan_state   = SCAN_READY;
     xSemaphoreGive(s_scan_mutex);
+    wifi_scan_hold_end();
     ESP_LOGI("web_ui", "async scan done: %u networks", (unsigned)n);
 }
 
@@ -1219,7 +1315,16 @@ static esp_err_t network_scan_handler(httpd_req_t *req)
             .scan_type = WIFI_SCAN_TYPE_PASSIVE,
             .scan_time = { .passive = 120 },
         };
-        if (esp_wifi_scan_start(&cfg, false) != ESP_OK) {
+        esp_err_t scan_err = esp_wifi_scan_start(&cfg, false);
+        if (scan_err == ESP_ERR_WIFI_STATE && wifi_scan_hold_begin()) {
+            /* The driver needs a moment to abandon the connect attempt. */
+            for (int i = 0; i < 10 && scan_err == ESP_ERR_WIFI_STATE; i++) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                scan_err = esp_wifi_scan_start(&cfg, false);
+            }
+            if (scan_err != ESP_OK) wifi_scan_hold_end();
+        }
+        if (scan_err != ESP_OK) {
             xSemaphoreTake(s_scan_mutex, portMAX_DELAY);
             s_scan_state = SCAN_ERROR;
             xSemaphoreGive(s_scan_mutex);
@@ -4855,7 +4960,7 @@ void web_ui_init(void)
      * instead of WebCrypto's ~100 ms. */
     httpd_config_t conf           = HTTPD_DEFAULT_CONFIG();
     conf.uri_match_fn             = httpd_uri_match_wildcard;
-    conf.max_uri_handlers         = 72;   /* 59 registered; reg_uri() logs if this runs out */
+    conf.max_uri_handlers         = 72;   /* 61 registered; reg_uri() logs if this runs out */
     conf.stack_size               = 12288;
     /* Without the mbedTLS context cost we can afford the bigger pool
      * the pre-HTTPS web server used. The SPA's first-paint opens 5-7
@@ -4875,6 +4980,8 @@ void web_ui_init(void)
     reg_uri(server, &uri_status);
     reg_uri(server, &uri_network);
     reg_uri(server, &uri_network_save);
+    reg_uri(server, &uri_captive_get);
+    reg_uri(server, &uri_captive_post);
     reg_uri(server, &uri_network_scan);
     reg_uri(server, &uri_network_scan_result);
     reg_uri(server, &uri_tools_route);

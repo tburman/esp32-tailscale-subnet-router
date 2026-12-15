@@ -50,6 +50,14 @@ void dns_relay_set_state_cb(dns_relay_state_cb_t cb);
 void dns_relay_set_upstream(uint32_t ip_nbo);
 uint32_t dns_relay_get_upstream(void);
 
+/* Captive-portal mode (runtime only, not saved). uplink_dns_only ignores the
+ * override above in favour of the uplink's own resolver, because portals tend
+ * to redirect by forging DNS answers. cache_off keeps those out of the cache. */
+void dns_relay_set_captive(bool uplink_dns_only, bool cache_off);
+
+/* Forget every cached answer. */
+void dns_relay_flush_cache(void);
+
 /* Tell the relay which local IP to bind on. main.c calls this once
  * with the AP IP just after wifi_init_softap configures it, and again
  * whenever the AP IP changes (rare — operator-driven only). */

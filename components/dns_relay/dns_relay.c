@@ -75,6 +75,8 @@ static volatile uint32_t s_bind_nbo      = 0;      /* AP IP; 0 = wait, don't bin
 static volatile bool     s_socket_dirty  = false;  /* tell the listener to rebind */
 static volatile bool     s_healthy       = false;  /* bound and serving — softap_set_dns_addr gates on this */
 static volatile int      s_listen_sock   = -1;     /* listener-owned; workers reply through it */
+static volatile bool     s_uplink_dns    = false;  /* captive portal: ignore the override */
+static volatile bool     s_cache_off     = false;  /* captive portal: answers may be forged */
 
 static TaskHandle_t s_listener = NULL;
 
@@ -112,11 +114,12 @@ static SemaphoreHandle_t  s_cache_mtx = NULL;
  * which is irrelevant — the cache *data* is what the mutex protects. */
 static volatile uint32_t st_queries, st_hits, st_misses, st_inserts, st_evictions;
 
-/* Resolve the live upstream IP every forward. Priority: explicit override,
- * then STA-learned DNS, then 1.1.1.1 (so we never serve garbage). */
+/* Resolve the live upstream IP every forward. Priority: explicit override
+ * (unless a captive portal needs its own resolver), then STA-learned DNS,
+ * then 1.1.1.1 (so we never serve garbage). */
 static uint32_t pick_upstream(void)
 {
-    if (s_upstream_nbo) return s_upstream_nbo;
+    if (s_upstream_nbo && !s_uplink_dns) return s_upstream_nbo;
     esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (sta) {
         esp_netif_dns_info_t info = {0};
@@ -233,7 +236,7 @@ static uint32_t fnv1a(const uint8_t *d, int n)
  * rewrites the txid to the querying client's. Returns true on hit. */
 static bool cache_get(const uint8_t *q, int key_len, uint8_t *out, int *out_len)
 {
-    if (!s_cache || !s_cache_mtx) return false;
+    if (s_cache_off || !s_cache || !s_cache_mtx) return false;
     uint32_t slot = fnv1a(q + 12, key_len) % DNS_CACHE_ENTRIES;
     bool hit = false;
     xSemaphoreTake(s_cache_mtx, portMAX_DELAY);
@@ -253,7 +256,7 @@ static bool cache_get(const uint8_t *q, int key_len, uint8_t *out, int *out_len)
 static void cache_put(const uint8_t *q, int key_len,
                       const uint8_t *resp, int resp_len, uint32_t ttl_s)
 {
-    if (!s_cache || !s_cache_mtx) return;
+    if (s_cache_off || !s_cache || !s_cache_mtx) return;
     if (key_len <= 0 || key_len > DNS_CACHE_KEY_MAX) return;
     if (resp_len <= 0 || resp_len > DNS_RELAY_BUF_SIZE) return;
     uint32_t slot = fnv1a(q + 12, key_len) % DNS_CACHE_ENTRIES;
@@ -515,6 +518,20 @@ void dns_relay_set_upstream(uint32_t ip_nbo)
 }
 
 uint32_t dns_relay_get_upstream(void) { return s_upstream_nbo; }
+
+void dns_relay_set_captive(bool uplink_dns_only, bool cache_off)
+{
+    s_uplink_dns = uplink_dns_only;
+    s_cache_off  = cache_off;
+}
+
+void dns_relay_flush_cache(void)
+{
+    if (!s_cache || !s_cache_mtx) return;
+    xSemaphoreTake(s_cache_mtx, portMAX_DELAY);
+    for (int i = 0; i < DNS_CACHE_ENTRIES; i++) s_cache[i].expiry_us = 0;
+    xSemaphoreGive(s_cache_mtx);
+}
 
 void dns_relay_set_bind_addr(uint32_t ip_nbo)
 {

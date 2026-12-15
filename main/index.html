@@ -1567,6 +1567,21 @@
         <span style="color:var(--warning); font-weight:var(--weight-semibold);">View →</span>
       </div>
 
+      <!-- Captive-portal banner: the uplink wants a sign-in, has no internet,
+           or a sign-in window is open. Filled by applyCaptive(). -->
+      <div id="captive-banner" class="card mb-4" role="status"
+           style="display:none; padding:0.75rem 1rem; align-items:center; flex-wrap:wrap; gap:0.75rem;
+                  background:var(--warning-muted); border:1px solid var(--warning-border);">
+        <div style="flex:1; min-width:14rem;">
+          <strong id="captive-title"></strong>
+          <div class="form-hint" id="captive-detail"></div>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button class="btn btn-primary btn-md"   type="button" id="captive-signin">Sign in</button>
+          <button class="btn btn-secondary btn-md" type="button" id="captive-close">Close window</button>
+        </div>
+      </div>
+
       <!-- Row 1: Uplink + AP (side by side on tablet+) -->
       <div class="grid grid-cols-2 mb-4">
 
@@ -1884,6 +1899,44 @@
           <div class="form-footer-actions">
             <button class="btn btn-secondary btn-md" id="net-sta-reload">Reload</button>
             <button class="btn btn-primary btn-md" id="net-sta-save" disabled>Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== Wi-Fi sign-in (captive portal) ===== -->
+      <div class="card mt-4">
+        <div class="card-header">
+          <div class="card-header-left">
+            <span class="card-title">Wi-Fi sign-in (hotels, airports)</span>
+          </div>
+          <span class="badge badge-neutral" id="net-captive-badge">—</span>
+        </div>
+        <div class="card-body">
+          <p class="form-hint" style="margin:0 0 0.75rem 0;">
+            Some networks want a sign-in on a web page first. A sign-in window lets connected devices reach that
+            page directly for up to 10 minutes. <strong>While it is open their traffic is not protected by the exit
+            node.</strong> It closes by itself once the internet works.
+          </p>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+            <button class="btn btn-secondary btn-md" type="button" id="net-captive-toggle">Open sign-in window</button>
+            <button class="btn btn-ghost btn-md" type="button" id="net-captive-recheck">Check again</button>
+          </div>
+          <div class="form-group">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+              <input type="checkbox" id="net-captive-auto"> Open the window automatically when a sign-in page is found
+            </label>
+            <span class="form-hint">Lets the phone or laptop show its own sign-in prompt. Turn off to decide each time from the Status page.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="net-captive-url">Check address</label>
+            <input class="input mono" type="text" id="net-captive-url" maxlength="127" placeholder="empty = built-in (Google, Cloudflare)">
+            <span class="form-hint">A plain <code class="mono">http://</code> address that answers 204. Only needed where the built-in ones are blocked.</span>
+          </div>
+        </div>
+        <div class="form-footer">
+          <span class="form-footer-hint">Applies immediately.</span>
+          <div class="form-footer-actions">
+            <button class="btn btn-primary btn-md" type="button" id="net-captive-save" disabled>Save</button>
           </div>
         </div>
       </div>
@@ -3320,6 +3373,11 @@
          * stuck until the operator reloaded the page. */
         overall.className = 'badge badge-success';
         overall.innerHTML = '<span class="badge-dot badge-dot-pulse"></span> Online';
+        var cpState = (data.captive || {}).state;
+        if (cpState === 'portal' || cpState === 'no_internet') {
+          overall.className = 'badge badge-warning';
+          overall.innerHTML = '<span class="badge-dot"></span> ' + (cpState === 'portal' ? 'Sign-in needed' : 'No internet');
+        }
       } else {
         uplinkBadge.className = 'badge badge-danger';
         uplinkBadge.textContent = 'Disconnected';
@@ -3465,9 +3523,130 @@
       /* Surface the OTA banner if a newer release was seen. */
       updateOtaBanner(data.ota || {});
 
+      applyCaptive(data.captive, !!ts.exit_node_ip);
+
       // Timestamp
       document.getElementById('status-updated').textContent = 'Last updated ' + new Date().toLocaleTimeString();
     }
+
+    /* =====================================================================
+     * CAPTIVE PORTAL: Status banner + Network card
+     * ===================================================================== */
+    var s_captive = {};
+    var s_captive_exit = false;    /* an exit node is selected */
+    var s_captive_timer = null;
+    var CAPTIVE_LABEL = {
+      offline: ['No uplink', 'badge-neutral'], checking: ['Checking…', 'badge-info'],
+      online: ['Internet OK', 'badge-success'], portal: ['Sign-in needed', 'badge-warning'],
+      no_internet: ['No internet', 'badge-danger']
+    };
+
+    function applyCaptive(c, hasExit) {
+      if (!c) return;
+      s_captive = c;
+      if (hasExit !== undefined) s_captive_exit = hasExit;
+
+      var title = '', detail = '';
+      if (c.state === 'portal')           title = 'This Wi-Fi needs a sign-in.';
+      else if (c.state === 'no_internet') title = 'Connected to Wi-Fi, but there is no internet.';
+      else if (c.window_open)             title = 'Sign-in window is open.';
+
+      if (c.window_open) {
+        detail = 'Closes in ' + Math.max(1, Math.ceil(c.window_left_s / 60)) + ' min, or once the internet works.';
+        if (s_captive_exit) detail += ' Until then your devices bypass the exit node.';
+      } else if (c.state === 'portal' && s_captive_exit) {
+        detail = 'Signing in lets your devices bypass the exit node for up to 10 minutes.';
+      } else if (c.state === 'no_internet') {
+        detail = 'If you expected a sign-in page, try opening it by hand.';
+      }
+      document.getElementById('captive-title').textContent  = title;
+      document.getElementById('captive-detail').textContent = detail;
+      document.getElementById('captive-signin').textContent = c.state === 'portal' ? 'Sign in' : 'Try sign-in page';
+      document.getElementById('captive-close').style.display  = c.window_open ? '' : 'none';
+      document.getElementById('captive-banner').style.display = title ? 'flex' : 'none';
+
+      var lab   = CAPTIVE_LABEL[c.state] || ['—', 'badge-neutral'];
+      var badge = document.getElementById('net-captive-badge');
+      badge.className   = 'badge ' + lab[1];
+      badge.textContent = lab[0] + (c.window_open ? ' · window open' : '');
+      var toggle = document.getElementById('net-captive-toggle');
+      toggle.textContent = c.window_open ? 'Close sign-in window' : 'Open sign-in window';
+      toggle.disabled    = c.state === 'offline';
+      /* Leave unsaved edits alone when a background refresh lands. */
+      if (document.getElementById('net-captive-save').disabled) {
+        document.getElementById('net-captive-auto').checked = !!c.auto_window;
+        document.getElementById('net-captive-url').value    = c.probe_url || '';
+      }
+
+      /* Follow along closely only while something is going on. */
+      clearTimeout(s_captive_timer);
+      if (title || c.state === 'checking') s_captive_timer = setTimeout(loadCaptive, 5000);
+    }
+
+    function loadCaptive() {
+      var was = s_captive.state;
+      return apiFetch('/api/captive')
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (c) {
+          applyCaptive(c);
+          if (was === 'portal' && c.state === 'online') {
+            showToast('success', 'Signed in', 'The internet works now.', 5000);
+            fetchStatus();
+          }
+        })
+        .catch(function (e) {
+          /* Wi-Fi hiccup: keep following. After a 401 the login reloads. */
+          if (!e || e.message !== '401') s_captive_timer = setTimeout(loadCaptive, 5000);
+        });
+    }
+
+    function postCaptive(body) {
+      return apiFetch('/api/captive', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      }).then(function (r) {
+        if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
+        return r.json();
+      }).then(function (c) { applyCaptive(c); return c; });
+    }
+    function captiveError(e) {
+      if (e && e.message === '401') return;
+      showToast('error', 'Wi-Fi sign-in', (e && e.message) || 'Request failed', 5000);
+    }
+
+    document.getElementById('captive-signin').addEventListener('click', function () {
+      /* The tab has to open inside the click, or the popup blocker eats it. */
+      var tab = window.open('', '_blank');
+      if (tab) tab.opener = null;
+      postCaptive({ action: 'open' }).then(function (c) {
+        /* Without a known address, any plain-HTTP page gets redirected. */
+        var url = /^https?:\/\//i.test(c.portal_url || '') ? c.portal_url : 'http://neverssl.com/';
+        if (tab) tab.location.href = url; else window.location.href = url;
+      }).catch(function (e) { if (tab) tab.close(); captiveError(e); });
+    });
+    document.getElementById('captive-close').addEventListener('click', function () {
+      postCaptive({ action: 'close' }).catch(captiveError);
+    });
+    document.getElementById('net-captive-toggle').addEventListener('click', function () {
+      postCaptive({ action: s_captive.window_open ? 'close' : 'open' }).catch(captiveError);
+    });
+    document.getElementById('net-captive-recheck').addEventListener('click', function () {
+      postCaptive({ action: 'recheck' }).then(function () { setTimeout(loadCaptive, 2000); }).catch(captiveError);
+    });
+    ['net-captive-auto', 'net-captive-url'].forEach(function (id) {
+      document.getElementById(id).addEventListener('input', function () {
+        document.getElementById('net-captive-save').disabled = false;
+      });
+    });
+    document.getElementById('net-captive-save').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      postCaptive({
+        auto_window: document.getElementById('net-captive-auto').checked,
+        probe_url:   document.getElementById('net-captive-url').value.trim()
+      }).then(function () {
+        showToast('success', 'Saved', 'Wi-Fi sign-in settings are active.', 3000);
+      }).catch(function (e) { btn.disabled = false; captiveError(e); });
+    });
 
     /* Status-page firmware-update banner. Shown whenever the OTA poller
      * has seen a release newer than the running app. Auto-install on +
@@ -4245,8 +4424,8 @@
               +     '</div>'
               +   '</div>'
               +   '<div class="form-group"><label class="form-label">Password</label>'
-              +     '<input class="input net-pw" type="password" autocomplete="new-password" placeholder="' + (n.ssid ? 'Leave empty to keep current' : 'Enter password') + '">'
-              +     '<span class="form-hint">Ignored when WPA2-Enterprise is enabled below.</span>'
+              +     '<input class="input net-pw" type="password" autocomplete="new-password" placeholder="' + (n.ssid ? 'Leave empty to keep current' : 'Empty = open network') + '">'
+              +     '<span class="form-hint">Leave empty for an open network. Ignored when WPA2-Enterprise is enabled below.</span>'
               +   '</div>'
               + '</div>'
               /* WPA2-Enterprise block. Default closed (method=0 / disabled)
@@ -4373,6 +4552,8 @@
     }
 
     function loadNetwork() {
+      document.getElementById('net-captive-save').disabled = true;
+      loadCaptive();
       apiFetch('/api/network')
         .then(function (r) { return r.json(); })
         .then(function (d) {

@@ -57,6 +57,9 @@
 #include "reset_history.h"
 #include "ota.h"
 #include "cli.h"
+#include "captive_portal.h"
+#include "wifi_scan_hold.h"
+#include "esp_timer.h"
 #include "esp_ota_ops.h"
 
 /* The examples use WiFi configuration that you can set via project configuration menu.
@@ -149,6 +152,46 @@ static void dns_relay_state_cb(bool healthy)
 #define WIFI_RETRIES_PER_NETWORK 5
 static int s_net_current = 0;
 static int s_net_retries = 0;
+
+/* Reconnect hold for a WiFi scan (see wifi_scan_hold.h). */
+#define SCAN_HOLD_MAX_US (10 * 1000 * 1000)
+static volatile bool      s_scan_hold = false;
+static esp_timer_handle_t s_scan_hold_timer = NULL;
+
+void wifi_scan_hold_end(void)
+{
+    if (!s_scan_hold) return;
+    s_scan_hold = false;
+    if (s_scan_hold_timer) esp_timer_stop(s_scan_hold_timer);
+    esp_wifi_connect();
+}
+
+static void scan_hold_timeout(void *arg) { (void)arg; wifi_scan_hold_end(); }
+
+bool wifi_scan_hold_begin(void)
+{
+    if (ap_connect) return false;
+    if (!s_scan_hold_timer) {
+        const esp_timer_create_args_t args = { .callback = scan_hold_timeout, .name = "scan_hold" };
+        if (esp_timer_create(&args, &s_scan_hold_timer) != ESP_OK) return false;
+    }
+    /* Armed before the hold is set: reconnecting must never depend on a
+     * scan-done event that might not come. */
+    esp_timer_stop(s_scan_hold_timer);
+    if (esp_timer_start_once(s_scan_hold_timer, SCAN_HOLD_MAX_US) != ESP_OK) return false;
+    s_scan_hold = true;
+    esp_wifi_disconnect();
+    return true;
+}
+
+/* Weakest security to accept for a network. An entry without a password is an
+ * open network (hotels, airports), which the WPA2 default would filter out of
+ * the scan; one with a password must never fall back to an open twin. */
+static void wifi_set_security_floor(wifi_config_t *cfg, bool is_open)
+{
+    cfg->sta.threshold.authmode = is_open ? WIFI_AUTH_OPEN : ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD;
+    cfg->sta.owe_enabled = is_open;   /* encrypted "Enhanced Open", where offered */
+}
 
 /* Tracks the last applied enterprise state so we only disable when
  * actually switching away from an EAP slot. Calling enterprise_disable
@@ -244,6 +287,8 @@ static void wifi_apply_network(int idx)
     if (!ent) {
         strlcpy((char *)cfg.sta.password, n.passwd, sizeof cfg.sta.password);
     }
+    /* An Enterprise entry with a blank username is misconfigured, not open. */
+    wifi_set_security_floor(&cfg, !ent && n.eap_method == WIFI_EAP_DISABLED && n.passwd[0] == '\0');
     esp_wifi_set_config(WIFI_IF_STA, &cfg);
 
     /* Apply per-network static IP. All three fields must be non-empty
@@ -314,6 +359,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         ESP_LOGI(TAG_STA, "Station started");
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         ap_connect = 0;
+        captive_portal_uplink(false);
+        if (s_scan_hold) return;   /* wifi_scan_hold_end() reconnects */
         /* Multi-network rotation: stay on the current SSID for
          * WIFI_RETRIES_PER_NETWORK association attempts, then roll
          * forward to the next configured slot. Single-network setups
@@ -335,6 +382,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         s_retry_num = 0;
         s_net_retries = 0;   /* successful association — clear the rotation counter */
         ap_connect = 1;
+        captive_portal_uplink(true);
 
         /* Single radio: the softAP always sits on the STA's channel -- the
          * WiFi driver moves it there itself whenever the STA (re)connects,
@@ -557,6 +605,7 @@ esp_netif_t *wifi_init_sta(void)
             };
             strlcpy((char *)cfg.sta.ssid,     EXAMPLE_ESP_WIFI_STA_SSID,     sizeof cfg.sta.ssid);
             strlcpy((char *)cfg.sta.password, EXAMPLE_ESP_WIFI_STA_PASSWD, sizeof cfg.sta.password);
+            wifi_set_security_floor(&cfg, EXAMPLE_ESP_WIFI_STA_PASSWD[0] == '\0');
             ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
             ESP_LOGI(TAG_STA, "wifi_init_sta: no networks saved, using Kconfig default");
         }
@@ -662,6 +711,9 @@ void app_main(void)
      * (re-)bind. Loads enable + upstream-override from NVS itself. */
     dns_relay_init();
     dns_relay_set_state_cb(dns_relay_state_cb);
+
+    /* Captive-portal probe. Idle until the uplink gets an address. */
+    captive_portal_init();
 
     /* If a core dump was saved on the previous boot, extract a one-line
      * summary (task name + PC + first backtrace frames) and persist it

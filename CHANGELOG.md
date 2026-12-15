@@ -6,7 +6,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+- **Sign-in pages on hotel and airport Wi-Fi (captive portals).** The router detects a sign-in page on the uplink and opens a window of at most 10 minutes in which clients reach it directly instead of through the exit node, which cannot come up before the sign-in. The window closes when the internet works, and the tunnel reconnects at once. New banner on the Status page, settings under Network → Wi-Fi sign-in, `/api/captive`. While a sign-in is pending the DNS forwarder uses the uplink's resolver and caches nothing.
+
 ### Fixed
+- **The exit node now fails closed while the tunnel is down.** Before the tunnel interface existed (booting behind a sign-in page, reconnecting), client traffic fell through to the default route and left through the uplink unprotected. The same applied to tailnet peers and accepted subnet routes, whose table was also wiped on every reconnect. Such traffic is now dropped (accepted routes once the router has been connected since boot).
+- **Networks without a password can be joined.** The scan threshold was WPA2 for every network, so an open one was never considered. An entry with a password still refuses an open network of the same name.
+- **The WiFi scan works while no saved network is in range.** The STA was always in the middle of a connect attempt, during which the driver refuses to scan; the reconnect loop now pauses for the scan.
 - **Web UI requests with long headers are no longer refused with "431 Header fields are too long"** (#25, reported by NHKirst). All headers of a request share one limit. It was whatever the ESP-IDF version of the build defaulted to: 1024 B in the release binaries, 512 B in a build from source with an older ESP-IDF, where an ordinary browser request to save settings could exceed it. A Chrome request is about 670–730 B, and more when the browser holds other cookies for the same address. The limit is now 2048 B in every build.
 
 ### Documentation
