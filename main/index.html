@@ -1571,7 +1571,7 @@
       </div>
 
       <!-- Captive-portal banner: the uplink wants a sign-in, has no internet,
-           or a sign-in window is open. Filled by applyCaptive(). -->
+           or sign-in is allowed. Filled by applyCaptive(). -->
       <div id="captive-banner" class="card mb-4" role="status"
            style="display:none; padding:0.75rem 1rem; align-items:center; flex-wrap:wrap; gap:0.75rem;
                   background:var(--warning-muted); border:1px solid var(--warning-border);">
@@ -1581,7 +1581,7 @@
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
           <button class="btn btn-primary btn-md"   type="button" id="captive-signin">Sign in</button>
-          <button class="btn btn-secondary btn-md" type="button" id="captive-close">Close window</button>
+          <button class="btn btn-secondary btn-md" type="button" id="captive-close">Stop</button>
         </div>
       </div>
 
@@ -1916,14 +1916,14 @@
         </div>
         <div class="card-body">
           <p class="form-hint" style="margin:0 0 0.75rem 0;">
-            Some networks want a sign-in on a web page first. A sign-in window lets connected devices reach that
-            page directly for up to 10 minutes. <strong>While it is open their traffic is not protected by the exit
-            node.</strong> It closes by itself once the internet works.
+            Some networks want a sign-in on a web page first. Allowing sign-in lets connected devices reach that
+            page directly for up to 10 minutes. <strong>During that time their traffic is not protected by the exit
+            node.</strong> It ends early once the sign-in has worked.
           </p>
           <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
             <!-- Both labels share one grid cell, so the button keeps its width when the label flips. -->
             <button class="btn btn-secondary btn-md" type="button" id="net-captive-toggle">
-              <span class="label-stack"><span id="net-captive-open-label">Open sign-in window</span><span id="net-captive-close-label" style="visibility:hidden;">Close sign-in window</span></span>
+              <span class="label-stack"><span id="net-captive-open-label">Allow sign-in for 10 min</span><span id="net-captive-close-label" style="visibility:hidden;">Stop allowing sign-in</span></span>
             </button>
             <button class="btn btn-ghost btn-md" type="button" id="net-captive-recheck">
               <span class="label-stack"><span id="net-captive-recheck-label">Check again</span><span id="net-captive-checking-label" style="visibility:hidden;">Checking…</span></span>
@@ -1932,7 +1932,7 @@
           <p class="form-hint" id="net-captive-status" role="status" style="margin:0 0 0.75rem 0; min-height:2.6em;"></p>
           <div class="form-group">
             <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
-              <input type="checkbox" id="net-captive-auto"> Open the window automatically when a sign-in page is found
+              <input type="checkbox" id="net-captive-auto"> Allow sign-in automatically when a sign-in page is found
             </label>
             <span class="form-hint">Lets the phone or laptop show its own sign-in prompt. Turn off to decide each time from the Status page.</span>
           </div>
@@ -3558,10 +3558,11 @@
       var title = '', detail = '';
       if (c.state === 'portal')           title = 'This Wi-Fi needs a sign-in.';
       else if (c.state === 'no_internet') title = 'Connected to Wi-Fi, but there is no internet.';
-      else if (c.window_open)             title = 'Sign-in window is open.';
+      else if (c.window_open)             title = 'Sign-in is allowed.';
 
       if (c.window_open) {
-        detail = 'Closes in ' + Math.max(1, Math.ceil(c.window_left_s / 60)) + ' min, or once the internet works.';
+        detail = 'Ends in ' + Math.max(1, Math.ceil(c.window_left_s / 60)) + ' min' +
+          (c.window_full_term ? '.' : ', or once the internet works.');
         if (s_captive_exit) detail += ' Until then your devices bypass the exit node.';
       } else if (c.state === 'portal' && s_captive_exit) {
         detail = 'Signing in lets your devices bypass the exit node for up to 10 minutes.';
@@ -3601,14 +3602,18 @@
     function captiveStatusText(c) {
       if (c.window_open) {
         var min = Math.max(1, Math.ceil(c.window_left_s / 60));
-        return 'Sign-in window open for ' + min + ' more min.' + (s_captive_exit
-          ? ' Until it closes, your devices bypass the exit node.'
+        var text = 'Sign-in allowed for ' + min + ' more min.' + (s_captive_exit
+          ? ' Until then, your devices bypass the exit node.'
           : ' Your devices can reach the sign-in page directly.');
+        /* Some portals let the check addresses through, so "online" cannot
+         * end a period that was started while online. */
+        if (c.window_full_term) text += ' The internet already worked when it started, so it runs the full time unless you stop it.';
+        return text;
       }
       switch (c.state) {
       case 'offline':  return 'Not connected to a Wi-Fi network.';
       case 'checking': return 'Checking whether this Wi-Fi needs a sign-in…';
-      case 'portal':   return 'This Wi-Fi needs a sign-in. Open the window, then sign in on the page your device shows.';
+      case 'portal':   return 'This Wi-Fi needs a sign-in. Allow it, then sign in on the page your device shows.';
       case 'no_internet':
         return 'No internet, and no sign-in page found.';
       case 'online':

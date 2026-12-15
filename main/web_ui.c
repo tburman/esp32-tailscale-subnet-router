@@ -470,6 +470,7 @@ static cJSON *captive_to_json(void)
     cJSON_AddStringToObject(o, "state",         captive_state_name(ci.state));
     cJSON_AddBoolToObject  (o, "window_open",   ci.window_open);
     cJSON_AddNumberToObject(o, "window_left_s", ci.window_left_s);
+    cJSON_AddBoolToObject  (o, "window_full_term", ci.window_full_term);
     cJSON_AddBoolToObject  (o, "auto_window",   ci.auto_window);
     cJSON_AddBoolToObject  (o, "tunnel_up",     ci.tunnel_up);
     cJSON_AddNumberToObject(o, "checks",        ci.checks);

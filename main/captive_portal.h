@@ -22,6 +22,7 @@ typedef struct {
     captive_state_t state;
     bool            window_open;
     uint32_t        window_left_s;
+    bool            window_full_term;  /* opened while online: runs to its end */
     bool            auto_window;
     bool            tunnel_up;     /* as of the latest check */
     uint32_t        checks;        /* checks finished since boot */

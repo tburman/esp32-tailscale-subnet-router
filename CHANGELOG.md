@@ -7,7 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Added
-- **Sign-in pages on hotel and airport Wi-Fi (captive portals).** The router detects a sign-in page on the uplink and opens a window of at most 10 minutes in which clients reach it directly instead of through the exit node, which cannot come up before the sign-in. The window closes when the internet works, and the tunnel reconnects at once. New banner on the Status page, settings under Network → Wi-Fi sign-in, `/api/captive`. While a sign-in is pending the DNS forwarder uses the uplink's resolver and caches nothing.
+- **Sign-in pages on hotel and airport Wi-Fi (captive portals).** The router detects a sign-in page on the uplink and allows sign-in for at most 10 minutes, during which clients reach it directly instead of through the exit node, which cannot come up before the sign-in. That time ends when the internet works, and the tunnel reconnects at once. New banner on the Status page, settings under Network → Wi-Fi sign-in, `/api/captive`. While a sign-in is pending the DNS forwarder uses the uplink's resolver and caches nothing.
 
 ### Fixed
 - **Uploading firmware over WiFi no longer stops with "recv failed".** Erasing the update partition stalls WiFi for seconds, the sender's TCP backs off past the web server's receive timeout, which ended the upload. It now waits through up to six timeouts in a row.

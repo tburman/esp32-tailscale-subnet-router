@@ -46,20 +46,20 @@ On arrival:
 
 1. Connect a phone or laptop to the router, open its web page, and add the local Wi-Fi under **Network → Uplink networks**. Leave the password empty if the network has none. Save and reboot.
 2. Reconnect. Either the device shows its own sign-in prompt, or the **Status** page shows *This Wi-Fi needs a sign-in* with a **Sign in** button.
-3. Sign in. The window closes and the tunnel reconnects within a few seconds. The portal sees one device, the router, so a single sign-in covers every client.
+3. Sign in. Sign-in time ends and the tunnel reconnects within a few seconds. The portal sees one device, the router, so a single sign-in covers every client.
 
 | Field | Default | Meaning |
 |---|---|---|
-| **Open the window automatically** | on | Open a sign-in window when a sign-in page is found, once per occurrence, at most 3 times an hour, and never while the tunnel is connected. Closing it by hand stops it reopening until the uplink changes. Off = only from the button. |
+| **Allow sign-in automatically** | on | Start sign-in time when a sign-in page is found, once per occurrence, at most 3 times an hour, and never while the tunnel is connected. Stopping it by hand keeps it from starting again until the uplink changes. Off = only from the button. |
 | **Check address** | built-in | Plain `http://` URL that answers 204. Built in: `connectivitycheck.gstatic.com`, then `cp.cloudflare.com`. |
 
-**What the window does.** An exit node fails closed, and the tunnel cannot come up before the sign-in, so the page would be unreachable. While the window is open, client traffic leaves directly through the uplink, **outside the tunnel**, and the local network can see it like that of any other guest. The window ends when a check gets through, after 10 minutes, or when the uplink changes. Tailnet peers and the subnet routes they advertise stay in the tunnel throughout; before the tunnel is up they are dropped, not sent to the hotel. On a router that has never reached the tailnet, every 100.64.0.0/10 address counts as a peer, so a sign-in page on such an address loads only if it is on the uplink's own subnet.
+**What sign-in time does.** An exit node fails closed, and the tunnel cannot come up before the sign-in, so the page would be unreachable. **Allow sign-in for 10 min** (on the Network page; the Status page's **Sign in** button does the same and opens the page) starts a period of up to 10 minutes. It is not a window on screen: your device shows the sign-in page itself, or any plain `http://` page redirects to it. During that period client traffic leaves directly through the uplink, **outside the tunnel**, and the local network can see it like that of any other guest. It ends when a check gets through, after 10 minutes, or when the uplink changes. Started while the internet already worked, it runs the full 10 minutes unless stopped: some portals let the check addresses through, so a check getting through proves nothing then. Tailnet peers and the subnet routes they advertise stay in the tunnel throughout; before the tunnel is up they are dropped, not sent to the hotel. On a router that has never reached the tailnet, every 100.64.0.0/10 address counts as a peer, so a sign-in page on such an address loads only if it is on the uplink's own subnet.
 
-Outside the window, traffic that needs the tunnel is dropped while the tunnel is down (booting at a hotel, reconnecting): with an exit node that is all internet traffic, otherwise traffic for tailnet peers and accepted subnet routes. Accepted subnet routes are only known once the router has been connected to the tailnet since it last booted; until then that traffic is treated like any other. With the automatic option on, a network that pretends to have a sign-in page can open the window too; turn it off if that matters more to you than the convenience.
+Outside sign-in time, traffic that needs the tunnel is dropped while the tunnel is down (booting at a hotel, reconnecting): with an exit node that is all internet traffic, otherwise traffic for tailnet peers and accepted subnet routes. Accepted subnet routes are only known once the router has been connected to the tailnet since it last booted; until then that traffic is treated like any other. With the automatic option on, a network that pretends to have a sign-in page can start sign-in time too; turn it off if that matters more to you than the convenience.
 
 **DNS.** While a sign-in is pending the forwarder uses the uplink's own resolver instead of **Forwarder upstream**, and caches nothing. If **DNS served to AP clients** pins an external resolver, clients bypass the forwarder and some portals will not redirect them.
 
-**If no page appears:** some portals let the check addresses through, so the router believes it is online. Open the window by hand and visit `http://neverssl.com`.
+**If no page appears:** some portals let the check addresses through, so the router believes it is online. Tap **Allow sign-in for 10 min** and visit `http://neverssl.com`.
 
 API: `GET /api/captive`, and `POST /api/captive` with any of `action` (`open`, `close`, `recheck`), `auto_window`, `probe_url`.
 

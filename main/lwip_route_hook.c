@@ -857,7 +857,7 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
     struct netif *signin = signin_window_route(src_is_self ? 0 : src_hbo, dst_hbo);
     if (signin != NULL) {
         name_netif(signin, out_netif, out_netif_size);
-        snprintf(out, out_size, "sign-in window open → outside the tunnel");
+        snprintf(out, out_size, "sign-in allowed → outside the tunnel");
         return;
     }
 
@@ -895,7 +895,7 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
                     if (!drop) name_netif(find_onlink_netif(dst_hbo), out_netif, out_netif_size);
                     snprintf(out, out_size, drop
                              ? "matches an accepted route, tunnel down → dropped"
-                             : "matches an accepted route, tunnel down → on-link (sign-in window)");
+                             : "matches an accepted route, tunnel down → on-link (for a sign-in page)");
                     return;
                 }
                 name_netif(wg, out_netif, out_netif_size);

@@ -380,6 +380,7 @@ void captive_portal_get(captive_info_t *out)
     out->state         = s_logic.state;
     out->window_open   = s_logic.window_open;
     out->window_left_s = (s_logic.window_open && left > 0) ? (uint32_t)(left / 1000) : 0;
+    out->window_full_term = s_logic.window_open && s_logic.opened_while_online;
     out->auto_window   = s_logic.auto_window;
     out->tunnel_up     = s_tunnel_up;
     out->checks        = s_checks;
