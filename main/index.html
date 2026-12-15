@@ -70,6 +70,9 @@
       --leading-normal: 1.5;
       --leading-relaxed:1.6;
 
+      /* Layout */
+      --nav-h: 48px;
+
       /* Spacing scale */
       --sp-1:  4px;
       --sp-2:  8px;
@@ -131,7 +134,7 @@
       position: sticky;
       top: 0;
       z-index: 100;
-      height: 48px;
+      height: var(--nav-h);
       background: var(--bg-card);
       border-bottom: 1px solid var(--border);
       display: flex;
@@ -251,9 +254,10 @@
     .pending-reboot-banner {
       display: none;
       position: sticky;
-      top: 0;
+      top: calc(var(--nav-h) + var(--sp-2));
       z-index: 50;
-      background: linear-gradient(90deg, rgba(245,158,11,0.16), rgba(245,158,11,0.10));
+      /* Opaque base: pinned over the page, the cards must not show through. */
+      background: linear-gradient(90deg, rgba(245,158,11,0.16), rgba(245,158,11,0.10)), var(--bg-card);
       border: 1px solid var(--warning);
       border-radius: var(--radius-md);
       padding: var(--sp-3) var(--sp-4);
@@ -1209,6 +1213,13 @@
        RESPONSIVE ADJUSTMENTS
        ===================================================================== */
     @media (max-width: 768px) {
+      /* iOS Safari zooms the page when a focused control's text is below
+         16px, and leaves it zoomed after the sign-in overlay closes.
+         Keep every form control at 16px on touch-width viewports. */
+      input, select, textarea,
+      .input, .select, .textarea,
+      .input-mono, .input.mono { font-size: 16px !important; }
+
       .nav-brand-name { display: none; }
       .nav-ham-btn    { display: inline-flex; align-items: center; }
 
