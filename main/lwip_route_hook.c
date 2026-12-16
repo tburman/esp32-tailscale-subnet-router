@@ -40,6 +40,11 @@
 #include "microlink.h"
 #include "tailscale_config.h"
 #include "ping/ping_sock.h"
+#ifdef WG_PERF_PROBES
+#include "wg_perf.h"
+#include "lwip/ip4.h"
+#include "esp_private/wifi.h"
+#endif
 
 static const char *TAG = "exit_route";
 
@@ -617,8 +622,13 @@ static inline bool should_log_route_hook(void)
     return true;
 }
 
+#ifdef WG_PERF_PROBES
+static struct netif *ip4_route_src_hook_body(const ip4_addr_t *src,
+                                             const ip4_addr_t *dest)
+#else
 struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
                                           const ip4_addr_t *dest)
+#endif
 {
     if (dest == NULL) return NULL;
     uint32_t dst_hbo = lwip_ntohl(dest->addr);
@@ -798,6 +808,17 @@ struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
      * desired vanilla behaviour. */
     return __real_ip4_route_src_hook(src, dest);
 }
+
+#ifdef WG_PERF_PROBES
+struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
+                                          const ip4_addr_t *dest)
+{
+    WG_PERF_T0(t0);
+    struct netif *n = ip4_route_src_hook_body(src, dest);
+    WG_PERF_ADD(WG_PERF_UP_ROUTE_HOOK, t0);
+    return n;
+}
+#endif
 
 /* ---------------------------------------------------------------------
  * Route explanation — used by /diag "Route lookup". Runs the exact same
@@ -1111,8 +1132,13 @@ extern err_t __real_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
  * (signin_window_route). Nobody on that side can answer 192.168.4.x, so it is
  * masqueraded like any other uplink traffic.
  */
+#ifdef WG_PERF_PROBES
+static err_t ip_napt_forward_body(struct pbuf *p, struct ip_hdr *iphdr,
+                                  struct netif *inp, struct netif *outp)
+#else
 err_t __wrap_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
                                struct netif *inp, struct netif *outp)
+#endif
 {
     if (iphdr != NULL) {
         uint32_t dest_hbo = lwip_ntohl(iphdr->dest.addr);
@@ -1151,3 +1177,52 @@ err_t __wrap_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
     }
     return __real_ip_napt_forward(p, iphdr, inp, outp);
 }
+
+#ifdef WG_PERF_PROBES
+
+err_t __wrap_ip_napt_forward(struct pbuf *p, struct ip_hdr *iphdr,
+                               struct netif *inp, struct netif *outp)
+{
+    WG_PERF_T0(t0);
+    err_t r = ip_napt_forward_body(p, iphdr, inp, outp);
+    WG_PERF_ADD(WG_PERF_UP_NAPT_FWD, t0);
+    return r;
+}
+
+extern err_t __real_ip4_input(struct pbuf *p, struct netif *inp);
+
+err_t __wrap_ip4_input(struct pbuf *p, struct netif *inp)
+{
+    int slot = -1;
+    if (inp) {
+        if (inp->name[0] == 'a' && inp->name[1] == 'p') slot = WG_PERF_UP_IP4_INPUT_AP;
+        else if (inp->name[0] == 's' && inp->name[1] == 't') slot = WG_PERF_DN_IP4_INPUT_STA;
+        else if (inp->name[0] == 'w' && inp->name[1] == 'g') slot = WG_PERF_DN_IP4_INPUT_WG;
+    }
+    if (slot < 0) return __real_ip4_input(p, inp);
+    WG_PERF_T0(t0);
+    err_t r = __real_ip4_input(p, inp);
+    WG_PERF_ADD(slot, t0);
+    return r;
+}
+
+extern int __real_esp_wifi_internal_tx(wifi_interface_t wifi_if, void *buffer, uint16_t len);
+
+int __wrap_esp_wifi_internal_tx(wifi_interface_t wifi_if, void *buffer, uint16_t len)
+{
+    WG_PERF_T0(t0);
+    int r = __real_esp_wifi_internal_tx(wifi_if, buffer, len);
+    WG_PERF_ADD(WG_PERF_WIFI_TX, t0);
+    return r;
+}
+
+extern int __real_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx, void *buffer, size_t len, void *netstack_buf);
+
+int __wrap_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx, void *buffer, size_t len, void *netstack_buf)
+{
+    WG_PERF_T0(t0);
+    int r = __real_esp_wifi_internal_tx_by_ref(ifx, buffer, len, netstack_buf);
+    WG_PERF_ADD(WG_PERF_WIFI_TX, t0);
+    return r;
+}
+#endif

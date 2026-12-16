@@ -3611,6 +3611,48 @@ static const httpd_uri_t uri_system_debug_wg_tx_post = {
     .uri = "/api/debug/wg-tx", .method = HTTP_POST, .handler = system_debug_wg_tx_post_handler,
 };
 
+/* POST /api/debug/perf [{"reset":true}] — WireGuard data-path timing probes:
+ * resets when reset is true, then returns every slot as {name, count,
+ * us_total, avg_us, max_us}. Any POST returns the table (empty body too). */
+static esp_err_t system_debug_perf_post_handler(httpd_req_t *req)
+{
+    if (require_auth(req) != ESP_OK) return ESP_FAIL;
+    bool reset = false;
+    if (req->content_len > 0) {
+        char buf[128];
+        if (recv_body(req, buf, sizeof buf, NULL) != ESP_OK) return ESP_FAIL;
+        cJSON *root = cJSON_Parse(buf);
+        if (!root) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON"); return ESP_FAIL; }
+        reset = cJSON_IsTrue(cJSON_GetObjectItem(root, "reset"));
+        cJSON_Delete(root);
+    }
+    wg_perf_slot_t slots[WG_PERF_SLOT_COUNT];
+    int n = microlink_get_wg_perf_profile(slots, WG_PERF_SLOT_COUNT, reset);
+    cJSON *root = cJSON_CreateObject();
+    if (!root) { httpd_resp_send_500(req); return ESP_FAIL; }
+    cJSON *arr = cJSON_CreateArray();
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "name", slots[i].name ? slots[i].name : "");
+        cJSON_AddNumberToObject(o, "count", slots[i].count);
+        cJSON_AddNumberToObject(o, "us_total", (double)slots[i].us_total);
+        cJSON_AddNumberToObject(o, "avg_us", slots[i].count ? (double)slots[i].us_total / slots[i].count : 0);
+        cJSON_AddNumberToObject(o, "max_us", slots[i].max_us);
+        cJSON_AddItemToArray(arr, o);
+    }
+    cJSON_AddItemToObject(root, "slots", arr);
+    char *body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!body) { httpd_resp_send_500(req); return ESP_FAIL; }
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr(req, body);
+    free(body);
+    return err;
+}
+static const httpd_uri_t uri_system_debug_perf_post = {
+    .uri = "/api/debug/perf", .method = HTTP_POST, .handler = system_debug_perf_post_handler,
+};
+
 /* POST /api/debug/ts-rebind -- bench hook: reconnect the control connection and the relay
  * while the tunnel instance stays up (microlink_rebind), unlike /api/debug/ts-reconnect,
  * which stops and restarts everything. Exercises what a dropped control or relay
@@ -5036,6 +5078,7 @@ void web_ui_init(void)
     reg_uri(server, &uri_system_debug_radio_get);
     reg_uri(server, &uri_system_debug_radio_post);
     reg_uri(server, &uri_system_debug_wg_tx_post);
+    reg_uri(server, &uri_system_debug_perf_post);
     reg_uri(server, &uri_system_debug_ts_rebind);
     reg_uri(server, &uri_auth_status);
     reg_uri(server, &uri_auth_login);

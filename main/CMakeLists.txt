@@ -58,6 +58,7 @@ idf_component_register(SRCS "main.c"
                                   web_password net_diag dhcpserver
                                   espcoredump dns_relay snmp_agent cli
                                   app_update esp_https_ota
+                                  wireguard_lwip
                     INCLUDE_DIRS ".")
 
 # Phase 1.9k: wrap ip_napt_forward to skip NAPT for tailnet CGNAT
@@ -86,3 +87,12 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_str")
 # addresses and the register-dump decimals actually appear in the ring.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_hex")
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_dec")
+
+# WireGuard data-path timing probes (measurement only): compile definitions and
+# the extra wrappers only exist when the root CMakeLists WG_PERF_PROBES is 1.
+if(WG_PERF_PROBES)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE WG_PERF_PROBES=1)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=ip4_input")
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_wifi_internal_tx")
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_wifi_internal_tx_by_ref")
+endif()

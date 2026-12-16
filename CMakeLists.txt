@@ -17,6 +17,11 @@ set(EXTRA_COMPONENT_DIRS
     external/microlink/components/microlink/components/wireguard_lwip
 )
 
+# WireGuard data-path timing probes (measurement only). The one-line switch:
+# 1 builds the probes into main, microlink and wireguard_lwip; 0 compiles
+# every probe hook and macro out.
+set(WG_PERF_PROBES 0)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # PROJECT_VER lands in the esp_app_desc_t struct so the running firmware
