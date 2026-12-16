@@ -53,6 +53,15 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # internal. Watch SNAP idram low-water after flashing.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
 
+# --- Status LED / RMT ------------------------------------------------------
+# Only a single WS2812 is driven, from the low-priority status_led task. The
+# RMT TX ISR and encoder do not need to run while the flash cache is off, so
+# keep them out of IRAM: on the S3 IRAM and DRAM share the same internal SRAM,
+# and the ISR functions plus their rodata cost several KB of internal heap.
+# CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_RMT_ENCODER_FUNC_IN_IRAM is not set
+
 # --- Main task: more stack than the default 3584 ----------------------------
 # Several boot-time init paths (microlink_init, http_server start, NAPT
 # setup) push into the same task. 7 KB keeps the canary intact.

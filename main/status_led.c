@@ -10,7 +10,9 @@
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "driver/rmt_tx.h"
 #include "esp_log.h"
 #include "nvs_params.h"
@@ -102,18 +104,9 @@ static void led_send(rmt_channel_handle_t chan, rmt_encoder_handle_t bytes_enc,
 
 static void status_led_task(void *arg)
 {
-    (void)arg;
-    int gpio = status_led_gpio();
-    if (!status_led_gpio_valid(gpio)) {
-        ESP_LOGE(TAG, "invalid GPIO %d for the status LED - staying off", gpio);
-        vTaskDelete(NULL);
-        return;
-    }
-    if (gpio < 0) {
-        ESP_LOGI(TAG, "status LED disabled (-1)");
-        vTaskDelete(NULL);
-        return;
-    }
+    /* The pin comes from status_led_init(): this task's stack is in PSRAM,
+     * and reading NVS here would trip the flash driver's stack assert. */
+    int gpio = (int)(intptr_t)arg;
 
     rmt_channel_handle_t chan = NULL;
     rmt_encoder_handle_t bytes_enc = NULL;
@@ -121,9 +114,9 @@ static void status_led_task(void *arg)
     rmt_tx_channel_config_t chan_cfg = {
         .clk_src           = RMT_CLK_SRC_DEFAULT,
         .gpio_num          = gpio,
-        .mem_block_symbols = 64,
+        .mem_block_symbols = 48,
         .resolution_hz     = LED_RMT_RESOLUTION_HZ,
-        .trans_queue_depth = 4,
+        .trans_queue_depth = 1,
     };
     rmt_bytes_encoder_config_t bytes_cfg = {
         .bit0 = {
@@ -155,7 +148,7 @@ static void status_led_task(void *arg)
         if (bytes_enc) rmt_del_encoder(bytes_enc);
         if (copy_enc)  rmt_del_encoder(copy_enc);
         if (chan)      rmt_del_channel(chan);
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
@@ -208,9 +201,23 @@ static void status_led_task(void *arg)
 
 void status_led_init(void)
 {
-    /* 2560 bytes is plenty: the task only touches RMT handles and a few
-     * 32-bit locals, and low priority keeps it out of the Wi-Fi paths. */
-    if (xTaskCreate(status_led_task, "status_led", 2560, NULL, 1, NULL) != pdPASS) {
+    /* Read the pin here, on the caller's internal-RAM stack: NVS reads
+     * flash, and the flash driver asserts when the calling task's stack
+     * is in PSRAM. */
+    int gpio = status_led_gpio();
+    if (!status_led_gpio_valid(gpio)) {
+        ESP_LOGE(TAG, "invalid GPIO %d for the status LED - staying off", gpio);
+        return;
+    }
+    if (gpio < 0) {
+        ESP_LOGI(TAG, "status LED disabled (-1)");
+        return;
+    }
+    /* The stack lives in PSRAM, so its size costs no internal RAM. The task
+     * used ~1.5 KB (high-water mark 1056 B free of 2560 B), so keep 2560 B.
+     * The task never touches flash, so it is safe with a PSRAM stack. */
+    if (xTaskCreateWithCaps(status_led_task, "status_led", 2560, (void *)(intptr_t)gpio, 1,
+                            NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "task create failed - no status LED");
     }
 }
