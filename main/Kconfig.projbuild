@@ -1,5 +1,19 @@
 menu "Example Configuration"
 
+    menu "Status LED"
+        comment "Status LED"
+        config STATUS_LED_GPIO
+            int "Status LED GPIO"
+            range -1 48
+            default 48
+            help
+                GPIO of the on-board addressable (WS2812) RGB LED.
+                48 on the ESP32-S3-DevKitC-1 reference board, 38 on
+                rev 1.1. -1 disables the LED. Can be overridden at
+                runtime from the web UI (takes effect after a reboot).
+                GPIOs 26-37 (flash / octal PSRAM) are rejected.
+    endmenu
+
     menu "SoftAP Configuration"
         comment "SoftAP Configuration"
 

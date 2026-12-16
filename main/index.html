@@ -2678,6 +2678,11 @@
             </div>
           </div>
           <div class="form-group" style="margin:0.25rem 0 0 0;">
+            <label class="form-label" for="sys-status-led">Status LED GPIO (-1 = off)</label>
+            <input class="input mono" type="number" id="sys-status-led" min="-1" max="48" step="1" style="width:7rem;">
+            <span class="form-hint">On-board RGB LED: blinking red without an uplink, red with no Tailscale tunnel, green when it is up. 48 on the DevKitC-1, 38 on rev 1.1. Takes effect after a reboot.</span>
+          </div>
+          <div class="form-group" style="margin:0.25rem 0 0 0;">
             <label class="form-label" for="sys-tx-power">TX power (0 = default, 8–84 in 0.25 dBm steps)</label>
             <div style="display:flex; gap:0.75rem; align-items:center;">
               <input class="input mono" type="number" id="sys-tx-power" min="0" max="84" step="1" style="width:7rem;">
@@ -6523,6 +6528,7 @@
           document.getElementById('sys-tx-power').value      = txShown || 0;
           updateTxPowerDbm(txShown);
           document.getElementById('sys-wifi-ps').checked = (d.wifi_power_save !== false);
+          document.getElementById('sys-status-led').value = (typeof d.status_led_gpio === 'number') ? d.status_led_gpio : '';
           document.getElementById('sys-device-name-save').disabled = true;
           document.getElementById('sys-version').textContent = d.version || '—';
           var builtStr = ((d.build_date || '') + ' ' + (d.build_time || '')).trim() || '—';
@@ -6844,7 +6850,7 @@
 
     /* Device-card dirty-track + save — covers Friendly name, Timezone,
      * TX power and WiFi power save since they share one Save button. */
-    ['sys-device-name', 'sys-tz', 'sys-tx-power', 'sys-wifi-ps'].forEach(function (id) {
+    ['sys-device-name', 'sys-tz', 'sys-tx-power', 'sys-status-led', 'sys-wifi-ps'].forEach(function (id) {
       document.getElementById(id).addEventListener(id === 'sys-wifi-ps' ? 'change' : 'input', function () {
         document.getElementById('sys-device-name-save').disabled = false;
         if (id === 'sys-tx-power') updateTxPowerDbm(this.value);
@@ -7285,13 +7291,16 @@
       var name     = document.getElementById('sys-device-name').value.trim();
       var tz       = document.getElementById('sys-tz').value.trim();
       var tx_power = parseInt(document.getElementById('sys-tx-power').value, 10) || 0;
+      var ledRaw   = document.getElementById('sys-status-led').value.trim();
       var wifi_ps  = document.getElementById('sys-wifi-ps').checked;
+      var body     = { device_name: name, tz: tz, tx_power: tx_power, wifi_power_save: wifi_ps };
+      if (ledRaw !== '') body.status_led_gpio = parseInt(ledRaw, 10);
       var btn      = this;
       btn.disabled = true;
       apiFetch('/api/system', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ device_name: name, tz: tz, tx_power: tx_power, wifi_power_save: wifi_ps })
+        body:    JSON.stringify(body)
       })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function (resp) {
@@ -8148,6 +8157,17 @@
         }, { saveBtn: btnSys });
       attachValidator(document.getElementById('sys-tx-power'),
         vTxPower(),                      { saveBtn: btnSys });
+      attachValidator(document.getElementById('sys-status-led'),
+        function (v) {
+          v = (v || '').trim();
+          if (v === '') return null;
+          if (!/^-?\d+$/.test(v)) return 'Whole number required.';
+          var n = parseInt(v, 10);
+          if (n === -1) return null;
+          if (n < 0 || n > 48) return 'Use -1 (off) or 0-48.';
+          if (n >= 26 && n <= 37) return 'GPIO 26-37 are flash / PSRAM pins.';
+          return null;
+        }, { saveBtn: btnSys });
 
       // ── Tools tab → diagnostic targets ────────────────────────────────
       function vTargetOrHostname(v) {

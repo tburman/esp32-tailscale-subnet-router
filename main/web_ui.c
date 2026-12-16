@@ -39,6 +39,7 @@
 #include "reset_history.h"
 #include "ota.h"
 #include "captive_portal.h"
+#include "status_led.h"
 #include "wifi_scan_hold.h"
 #include <stdlib.h>
 #include <time.h>
@@ -439,6 +440,15 @@ static esp_err_t status_handler(httpd_req_t *req)
         cJSON_AddBoolToObject(snmp, "enabled", snmp_agent_is_enabled());
         cJSON_AddBoolToObject(snmp, "running", snmp_agent_is_running());
         cJSON_AddItemToObject(root, "snmp", snmp);
+    }
+    /* Status LED — pin in effect and the pattern it is showing right
+     * now, so the operator can tell a wiring problem from a state
+     * problem without looking at the board. */
+    {
+        cJSON *led = cJSON_CreateObject();
+        cJSON_AddNumberToObject(led, "gpio",  status_led_active_gpio());
+        cJSON_AddStringToObject(led, "state", status_led_state_name());
+        cJSON_AddItemToObject(root, "led", led);
     }
 
     char *body = cJSON_PrintUnformatted(root);
@@ -3205,6 +3215,10 @@ static esp_err_t system_handler(httpd_req_t *req)
         nvs_param_get_u8("wifi_ps", &ps);
         cJSON_AddBoolToObject(root, "wifi_power_save", ps != 0);
     }
+    /* Status LED pin in effect (-1 = off). The override lives under NVS
+     * "led_gpio"; the Kconfig default applies when it is unset. A pin
+     * change only reaches the RMT channel at the next boot. */
+    cJSON_AddNumberToObject(root, "status_led_gpio", status_led_gpio());
 
     /* Telemetry status — the API key is intentionally not exposed. */
     telemetry_state_t tm = telemetry_get_state();
@@ -3370,6 +3384,23 @@ static esp_err_t system_save_handler(httpd_req_t *req)
         nvs_save_u8("wifi_ps", on ? 1 : 0);
         esp_wifi_set_ps(on ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
     }
+    /* Status LED pin. Validated like the firmware side does at boot:
+     * -1 disables it, 0..48 otherwise, except the flash / octal-PSRAM
+     * range 26..37, which the chip needs for itself. The RMT channel is set up
+     * once at boot, so a change here needs a restart_required reboot. */
+    bool led_changed = false;
+    const cJSON *led_j = cJSON_GetObjectItem(root, "status_led_gpio");
+    if (cJSON_IsNumber(led_j)) {
+        int gpio = (int)led_j->valuedouble;
+        if (!status_led_gpio_valid(gpio)) {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                               "status_led_gpio: use -1 or 0-48, except 26-37");
+            return ESP_FAIL;
+        }
+        if (gpio != status_led_gpio()) led_changed = true;
+        nvs_save_int(STATUS_LED_NVS_KEY, gpio);
+    }
 
     /* Telemetry block — only the enabled toggle is editable from the UI.
      * The worker URL + X-Tlm-Key live in the firmware to keep them off
@@ -3404,7 +3435,7 @@ static esp_err_t system_save_handler(httpd_req_t *req)
      * twin block in tailscale_save_handler. */
     cJSON *resp = cJSON_CreateObject();
     nvs_save_errors_attach(resp);
-    if (tz_changed) cJSON_AddBoolToObject(resp, "restart_required", true);
+    if (tz_changed || led_changed) cJSON_AddBoolToObject(resp, "restart_required", true);
     char *body = cJSON_PrintUnformatted(resp);
     cJSON_Delete(resp);
     httpd_resp_set_type(req, "application/json");

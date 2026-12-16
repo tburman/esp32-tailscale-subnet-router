@@ -58,6 +58,7 @@
 #include "ota.h"
 #include "cli.h"
 #include "captive_portal.h"
+#include "status_led.h"
 #include "wifi_scan_hold.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
@@ -714,6 +715,10 @@ void app_main(void)
 
     /* Captive-portal probe. Idle until the uplink gets an address. */
     captive_portal_init();
+    /* On-board status LED. Started before Wi-Fi so it blinks red while the
+     * uplink comes up; it reads its own pin from NVS and exits quietly if
+     * the RMT driver can't be set up. */
+    status_led_init();
 
     /* If a core dump was saved on the previous boot, extract a one-line
      * summary (task name + PC + first backtrace frames) and persist it
