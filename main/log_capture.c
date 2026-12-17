@@ -162,9 +162,9 @@ void __wrap_panic_print_hex(int h)
 {
     char buf[8];
     for (int x = 0; x < 8; x++) {
-        int c = (h >> 28) & 0xf;
+        /* h itself stays intact: the real one still has to print it. */
+        unsigned c = ((unsigned)h >> (28 - 4 * x)) & 0xf;
         buf[x] = (c < 10) ? ('0' + c) : ('a' + c - 10);
-        h <<= 4;
     }
     log_capture_append_panic(buf, 8);
     __real_panic_print_hex(h);

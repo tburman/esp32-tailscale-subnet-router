@@ -17,6 +17,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **The WiFi scan works while no saved network is in range.** The STA was always in the middle of a connect attempt, during which the driver refuses to scan; the reconnect loop now pauses for the scan.
 - **Web UI requests with long headers are no longer refused with "431 Header fields are too long"** (#25, reported by NHKirst). All headers of a request share one limit. It was whatever the ESP-IDF version of the build defaulted to: 1024 B in the release binaries, 512 B in a build from source with an older ESP-IDF, where an ordinary browser request to save settings could exceed it. A Chrome request is about 670–730 B, and more when the browser holds other cookies for the same address. The limit is now 2048 B in every build.
 - **The DNS forwarder no longer mixes up answers after a slow reply.** When the uplink's resolver took longer than 3.5 s, its late answer was taken for the answer to the next question, given to that client and cached under the wrong name, and the forwarder could stay one answer behind from then on. An answer now has to come from the resolver that was asked and match the question.
+- **Crash dumps on the serial console show real addresses again.** Every hex value read `00000000`; the pre-crash log in the web UI was right.
 
 ### Documentation
 - Configuration guide: the hostname is sent to the uplink's DHCP server only; the device does not answer mDNS queries (#25).
