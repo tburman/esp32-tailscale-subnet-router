@@ -198,6 +198,7 @@ static bool dns_is_std_query(const uint8_t *p, int len)
  * qlen is the question length from dns_question_len(). */
 static uint32_t dns_resp_ttl(const uint8_t *p, int len, int qlen)
 {
+    if (len < 12) return 0;
     uint8_t rcode = p[3] & 0x0F;
     if (rcode != 0 && rcode != 3) return 0;    /* only NOERROR / NXDOMAIN */
     uint16_t an = (p[6] << 8) | p[7];
@@ -223,6 +224,30 @@ static uint32_t dns_resp_ttl(const uint8_t *p, int len, int qlen)
     if (minttl < DNS_CACHE_TTL_MIN_S) minttl = DNS_CACHE_TTL_MIN_S;
     if (minttl > DNS_CACHE_TTL_MAX_S) minttl = DNS_CACHE_TTL_MAX_S;
     return minttl;
+}
+
+/* Is r the answer to the query q? A worker keeps its socket after a timeout,
+ * so the late answer to an earlier question can be the next thing it reads.
+ * The id alone is not enough: it is the client's choice, and clients reuse
+ * them. The name is compared without case, which a server need not preserve. */
+static bool dns_is_answer_to(const uint8_t *q, int qlen, const uint8_t *r, int rlen)
+{
+    if (qlen < 12 || rlen < 12) return false;
+    if (r[0] != q[0] || r[1] != q[1] || !(r[2] & 0x80)) return false;
+    /* An error reply may leave the question out (FORMERR does). */
+    if (r[4] == 0 && r[5] == 0) return (r[3] & 0x0F) != 0;
+    int kl = dns_is_std_query(q, qlen) ? dns_question_len(q, qlen) : 0;
+    if (kl == 0) return true;                  /* nothing more to compare */
+    if (rlen < 12 + kl) return false;
+    int name_end = 12 + kl - 4;                /* qtype + qclass are not text */
+    for (int i = 12; i < name_end; i++) {
+        /* Label lengths are below 'A', so folding case leaves them alone. */
+        uint8_t a = q[i], b = r[i];
+        if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+        if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+        if (a != b) return false;
+    }
+    return memcmp(q + name_end, r + name_end, 4) == 0;
 }
 
 static uint32_t fnv1a(const uint8_t *d, int n)
@@ -276,6 +301,26 @@ static void cache_put(const uint8_t *q, int key_len,
 
 /* ───────────────────── Worker pool ───────────────────── */
 
+/* Wait for upstream's answer to w, skipping anything else that arrives on the
+ * socket. Returns its length, 0 on timeout, -1 on a socket error. */
+static int recv_answer(int up, const dns_work_t *w, uint32_t upstream_nbo, uint8_t *rbuf)
+{
+    int64_t deadline_us = esp_timer_get_time() + DNS_RELAY_UP_TIMEOUT_MS * 1000LL;
+    for (;;) {
+        int64_t left_ms = (deadline_us - esp_timer_get_time()) / 1000;
+        if (left_ms <= 0) return 0;            /* as SO_RCVTIMEO, 0 would wait for ever */
+        struct timeval to = { .tv_sec = left_ms / 1000, .tv_usec = (left_ms % 1000) * 1000 };
+        setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(to));
+
+        struct sockaddr_in from = {0};
+        socklen_t from_len = sizeof(from);
+        int rlen = recvfrom(up, rbuf, DNS_RELAY_BUF_SIZE, 0, (struct sockaddr *)&from, &from_len);
+        if (rlen < 0) return (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
+        if (from.sin_addr.s_addr == upstream_nbo && from.sin_port == htons(DNS_RELAY_PORT) &&
+            dns_is_answer_to(w->q, w->qlen, rbuf, rlen)) return rlen;
+    }
+}
+
 /* Each worker owns one upstream UDP socket so concurrent in-flight queries
  * never cross responses. A send/recv hard error rebuilds just this socket. */
 static void worker_task(void *arg)
@@ -290,16 +335,7 @@ static void worker_task(void *arg)
         dns_work_t *w = NULL;
         if (xQueueReceive(s_workq, &w, portMAX_DELAY) != pdTRUE || !w) continue;
 
-        if (up < 0) {
-            up = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            if (up >= 0) {
-                struct timeval to = {
-                    .tv_sec  = DNS_RELAY_UP_TIMEOUT_MS / 1000,
-                    .tv_usec = (DNS_RELAY_UP_TIMEOUT_MS % 1000) * 1000,
-                };
-                setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(to));
-            }
-        }
+        if (up < 0) up = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (up < 0) { heap_caps_free(w); continue; }
 
         struct sockaddr_in up_addr = {
@@ -326,9 +362,9 @@ static void worker_task(void *arg)
             heap_caps_free(w);
             continue;
         }
-        int rlen = recvfrom(up, rbuf, DNS_RELAY_BUF_SIZE, 0, NULL, NULL);
+        int rlen = recv_answer(up, w, up_addr.sin_addr.s_addr, rbuf);
         if (rlen <= 0) {
-            if (errno != EAGAIN && errno != EWOULDBLOCK) { close(up); up = -1; }
+            if (rlen < 0) { close(up); up = -1; }
             heap_caps_free(w);
             continue;
         }
