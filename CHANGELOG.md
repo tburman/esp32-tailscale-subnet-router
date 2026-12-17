@@ -20,6 +20,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **Crash dumps on the serial console show real addresses again.** Every hex value read `00000000`; the pre-crash log in the web UI was right.
 - **Clients are told the packet size that fits the tunnel.** The router's "fragmentation needed" notice named 1300 bytes while the tunnel carries 1280, so a client that followed it lost its packets of 1281 to 1300 bytes. TCP was not affected; its segment size was right.
 - **A cookie of another app on the same address no longer logs the operator out** when its name ends in `ts_session`.
+- **Firewall rules on a port can no longer be avoided with fragments.** A TCP packet whose first fragment was shorter than the TCP header got past a deny rule on its port. The data of later fragments was also taken for port numbers.
+- **The exit node works on networks whose DNS server has a private address outside the WiFi's own subnet**, as some hotels have. The router's own lookups went into the tunnel and ended at the exit node, so the control plane could not be found.
+- **The route lookup page names the interface a packet really takes** in the cases where it did not, such as before the tunnel is up.
 
 ### Documentation
 - Configuration guide: the hostname is sent to the uplink's DHCP server only; the device does not answer mDNS queries (#25).

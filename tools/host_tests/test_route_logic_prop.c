@@ -37,6 +37,7 @@
 #include "esp_heap_caps.h"
 #include "lwip/tcpip.h"
 #include "lwip/pbuf.h"
+#include "lwip/ip4.h"
 #include "lwip/prot/ip4.h"
 #include "ping/ping_sock.h"
 #include "microlink.h"
@@ -169,6 +170,24 @@ esp_err_t esp_ping_new_session(const esp_ping_config_t *cfg, const esp_ping_call
 esp_err_t esp_ping_start(esp_ping_handle_t hdl) { (void)hdl; return ESP_OK; }
 esp_err_t esp_ping_stop(esp_ping_handle_t hdl) { (void)hdl; return ESP_OK; }
 esp_err_t esp_ping_delete_session(esp_ping_handle_t hdl) { (void)hdl; return ESP_OK; }
+
+/* ip4_route(): the first usable netif whose prefix holds dest, else the
+ * default route if that is usable. */
+struct netif *ip4_route(const ip4_addr_t *dest)
+{
+    for (struct netif *n = netif_list; n; n = n->next) {
+        if (n->up && n->link_up && n->ip4_addr.addr != 0 &&
+            ((n->ip4_addr.addr ^ dest->addr) & n->netmask.addr) == 0) return n;
+    }
+    struct netif *d = netif_default;
+    return d && d->up && d->link_up && d->ip4_addr.addr != 0 ? d : NULL;
+}
+struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src, const ip4_addr_t *dest);
+struct netif *ip4_route_src(const ip4_addr_t *src, const ip4_addr_t *dest)
+{
+    struct netif *n = __wrap_ip4_route_src_hook(src, dest);
+    return n ? n : ip4_route(dest);
+}
 
 /* The linker-wrapped originals: the "below the hook" stack. */
 struct netif *__real_ip4_route_src_hook(const ip4_addr_t *src, const ip4_addr_t *dest)
@@ -530,12 +549,7 @@ static bool client_packet_leaves_by_uplink(uint32_t src_hbo, uint32_t dst_hbo, s
 {
     ip4_addr_t src = { lwip_htonl(src_hbo) };
     ip4_addr_t dst = { lwip_htonl(dst_hbo) };
-    struct netif *out = __wrap_ip4_route_src_hook(&src, &dst);
-    for (struct netif *n = netif_list; n && !out; n = n->next) {
-        if (n->up && n->link_up && n->ip4_addr.addr != 0 &&
-            ((n->ip4_addr.addr ^ dst.addr) & n->netmask.addr) == 0) out = n;
-    }
-    if (!out) out = netif_default;
+    struct netif *out = ip4_route_src(&src, &dst);
     if (!netif_is_sta(out)) return false;
 
     struct ip_hdr h;
@@ -621,6 +635,94 @@ static bool prop_exit_node_fails_closed(prop_rng_t *r)
         prop_check(leaves);
     return true;
 }
+
+/* AP, uplink and perhaps a tunnel, with any settings. Returns an address worth
+ * asking about: a peer, inside the advertised route, a resolver, or any. */
+static uint32_t any_router_state(prop_rng_t *r, scenario_t *s)
+{
+    prop_clear_env();
+    s->count = 0;
+    scenario_add(s, 'a', 'p', 0xC0A80401u, 24, true, true);
+    struct netif *uplink = scenario_add(s, 's', 't', prop_addr(r), prop_plen(r), true,
+                                        prop_u32_below(r, 4) != 0);
+    if (uplink->netmask.addr == 0) uplink->netmask.addr = lwip_htonl(0xFFFFFF00u);
+    uplink->dhcp = &g_dhcp;
+    uint32_t tunnel = prop_u32_below(r, 3);   /* 0 missing, 1 no address yet, 2 up */
+    struct netif *wg = NULL;
+    if (tunnel > 0) wg = scenario_add(s, 'w', 'g', tunnel == 2 ? 0x644A0001u : 0, 10, true, true);
+
+    tailscale_enabled = 1;
+    tailscale_exit_node_ip = prop_bool(r) ? 0x644A0002u : 0;
+    tailscale_lan_bypass = prop_bool(r);
+    tailscale_accept_routes = prop_bool(r);
+    tailscale_accepted_routes_count = 1;
+    tailscale_accepted_routes[0].network = prop_addr(r);
+    tailscale_accepted_routes[0].prefix_len = (uint8_t)(8 + prop_u32_below(r, 25));
+    g_captive_active = prop_u32_below(r, 4) == 0;
+    uint32_t peer = 0x64400000u | prop_u32_below(r, 1u << 22);
+    s_peer_ips[0] = lwip_htonl(peer);
+    s_peer_ip_count = (int)prop_u32_below(r, 2);
+    uint32_t resolver = prop_addr(r);
+    g_dns[0].ip4.addr = lwip_htonl(resolver);
+
+    /* The supervisor points the default route at the tunnel with an exit node. */
+    scenario_finish(s, wg && tailscale_exit_node_ip && prop_bool(r) ? wg : uplink);
+
+    uint32_t mask = prefix_mask(tailscale_accepted_routes[0].prefix_len);
+    switch (prop_u32_below(r, 5)) {
+    case 0:  return peer;
+    case 1:  return (tailscale_accepted_routes[0].network & mask) | (prop_u32(r) & ~mask);
+    case 2:  return resolver;
+    case 3:  return lwip_ntohl(uplink->ip4_addr.addr) ^ prop_u32_below(r, 1024);
+    default: return prop_addr(r);
+    }
+}
+
+static bool is_unicast(uint32_t a) { return a >= 0x01000000u && a < 0xE0000000u && (a >> 24) != 127; }
+
+/* The router's own lookups reach the uplink's resolver, also when it has a
+ * private address outside the Wi-Fi's subnet and the default route is the
+ * tunnel: otherwise they end at the exit node, and the control plane's name no
+ * longer resolves. */
+static bool prop_resolver_stays_outside_tunnel(prop_rng_t *r)
+{
+    scenario_t s;
+    any_router_state(r, &s);
+    uint32_t dst = lwip_ntohl(g_dns[0].ip4.addr);
+    if (!is_unicast(dst) || !find_sta_netif()) return true;
+    if (ip_in_cgnat(dst) && is_tailnet_peer(dst)) return true;
+
+    ip4_addr_t any = { 0 }, d = { g_dns[0].ip4.addr };
+    prop_check(!netif_is_wg(ip4_route_src(&any, &d)));
+    return true;
+}
+
+/* The route lookup on the diagnostics page names the interface a packet really
+ * takes, for an AP client and for the router itself. */
+static bool prop_lookup_page_tells_the_truth(prop_rng_t *r)
+{
+    scenario_t s;
+    uint32_t dst = any_router_state(r, &s);
+    uint32_t src = prop_bool(r) ? 0xC0A80432u : 0;
+    if (!is_unicast(dst) || ip_is_own(dst)) return true;
+
+    ip4_addr_t sa = { lwip_htonl(src) }, d = { lwip_htonl(dst) };
+    struct netif *out = ip4_route_src(&sa, &d);
+    if (src != 0 && out != NULL) {
+        struct ip_hdr h;
+        memset(&h, 0, sizeof h);
+        h.src = sa;
+        h.dest = d;
+        h._proto = 17;
+        if (__wrap_ip_napt_forward(NULL, &h, &s.nif[0], out) != ERR_OK) out = NULL;
+    }
+    char want[16], got[16], why[160];
+    name_netif(out, want, sizeof want);
+    route_explain(src, dst, got, sizeof got, why, sizeof why);
+    prop_check(strcmp(want, got) == 0);
+    prop_check(why[0] != '\0');
+    return true;
+}
 #endif
 
 int main(void)
@@ -641,6 +743,8 @@ int main(void)
 #if ROUTE_LEVEL == 3
     PROP_RUN("onlink_longest", prop_onlink_longest);
     PROP_RUN("exit_node_fails_closed", prop_exit_node_fails_closed);
+    PROP_RUN("resolver_stays_outside_tunnel", prop_resolver_stays_outside_tunnel);
+    PROP_RUN("lookup_page_tells_the_truth", prop_lookup_page_tells_the_truth);
 #endif
     PROP_RUN("cgnat_uplink_exception", prop_cgnat_uplink_exception);
     PROP_RUN("lan_bypass_never_down", prop_lan_bypass_never_down);

@@ -78,3 +78,12 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
 	-I"$root/tools/host_tests" "$root/tools/host_tests/test_small_fixes_prop.c" \
 	-o "$out/test_small_fixes_prop"
 "$out/test_small_fixes_prop"
+
+# acl.c is compiled into the test itself, against the stubs of tools/verify.
+# No warnings here: it defines IPPROTO_*, which the host headers have too.
+${CC:-cc} -std=gnu11 -w -g \
+	-fsanitize=address,undefined ${ACL_SRC:+-DACL_SRC="\"$ACL_SRC\""} \
+	-I"$root/tools/verify/stubs" -I"$root/tools/verify/stubs/esp" -I"$root/components" \
+	-I"$root/components/acl/include" -I"$root/tools/host_tests" \
+	"$root/tools/host_tests/test_acl_prop.c" -o "$out/test_acl_prop"
+"$out/test_acl_prop"

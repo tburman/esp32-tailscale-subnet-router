@@ -59,6 +59,15 @@ separate project that is out of scope here.
 | `version_order`, `version_order_any_text` | Releases sort as SemVer says, and any text at all still sorts consistently. | Row 108. |
 | `mtu_told_to_clients_fits` | The segment and packet sizes told to clients fit through the tunnel. | Row 77. |
 
+## Tests written (firewall)
+
+| test | property | bug it catches |
+|---|---|---|
+| `test_acl_prop.c` / `port_rule_sees_fragments`, `first_match_wins`, `any_bytes` | A rule on ports sees every packet that has ports and no other; the first matching rule of a full list decides and is counted; no read outside the packet. | First one fails on the `acl.c` before the fragment fix. |
+
+`tools/verify` proves more about the routing, the sign-in logic, the DNS relay and
+the firewall, see its README.
+
 ## Bugs found by these tests
 
 | where | bug | test |
@@ -68,6 +77,10 @@ separate project that is out of scope here.
 | `components/dns_relay/dns_relay.c` `dns_resp_ttl` | Read the header of a response shorter than one: stale bytes, no crash. **Fixed.** | `resp_ttl_short` |
 | `main/tailscale_mtu.c` `tailscale_mtu_update` | The packet size reported to clients was 20 bytes above the tunnel's (1300, not 1280), so packets of 1281 to 1300 bytes that may not be fragmented were dropped, with a notice from lwIP that names no size. **Fixed.** | `mtu_told_to_clients_fits` |
 | `main/web_ui.c` `session_find_for_req` | Took the first cookie whose name only ends in `ts_session` for its own, so another app's cookie on the same address could log the operator out. **Fixed.** | `session_survives_other_cookies` |
+| `components/acl/acl.c` `acl_check_packet` | A rule on ports did not see a TCP packet whose first fragment was shorter than the 20-byte TCP header, so a sender could get past a deny rule by cutting it short. Later fragments had their data taken for ports. Found by `tools/verify` acl 2 and 3. **Fixed.** | `acl_port_rule_sees_fragments` |
+| `main/lwip_route_hook.c` `__wrap_ip4_route_src_hook` | With an exit node, the router's own lookups went into the tunnel when the uplink's resolver has a private address outside the WiFi's subnet, so the control plane's name could not be resolved. Found by `tools/verify` route_hook 10. **Fixed.** | `resolver_stays_outside_tunnel` |
+| `main/lwip_route_hook.c` `route_explain` | The route lookup page named another interface than the one a packet takes in several cases, such as before the tunnel exists. Found by `tools/verify` route_hook 7 and 8. **Fixed.** | `lookup_page_tells_the_truth` |
+| `components/dns_relay/dns_relay.c` `dns_question_len` | Accepted a question cut off inside the name and took label bytes for type and class: length 17 with `p[12]=4` gave 5. Harmless, as both uses compare the same bytes. **Fixed.** | `question_len_truncated` |
 
 ## Open findings (harmless today, not fixed)
 
@@ -76,7 +89,6 @@ separate project that is out of scope here.
 | `components/snmp_agent/snmp_agent.c` `ber_dec_oid` | The first subidentifier is split with `b[0] / 40` and `b[0] % 40`, but BER encodes it as `40*x + y`: values >= 80 wrap (first byte 0x80 decodes as 3.16, 0xff as 6.15) and a leading 0x80+ continuation byte is not rejected. Found by `dec_oid_bounded` at seed `0x5ef9`; the shipped property is relaxed to `arc[0] <= 255/40` with a comment. |
 | `components/snmp_agent/snmp_agent.c` `ber_enc_oid` | Writes into `uint8_t tmp[128]` without a bound. A 16-arc OID with large arcs needs ~90 bytes, so it is safe today, but nothing enforces it if MAX_OID grows. |
 | `components/snmp_agent/snmp_agent.c` `ber_put_len` | A length >= 0x10000 silently writes only 16 bits (no 3-byte long form). Not reachable with the current buffers, but it truncates silently rather than failing. |
-| `components/dns_relay/dns_relay.c` `dns_question_len` | Accepts a truncated question when the buffer ends exactly on a label boundary: it counts the label bytes as qtype/qclass. E.g. len 17 with `p[12]=4` returns 5 although there is no root terminator and no qtype/qclass. Seen by `DNS_PROP_STRICT=1` (`question_len_truncated`). |
 
 ## Triage
 

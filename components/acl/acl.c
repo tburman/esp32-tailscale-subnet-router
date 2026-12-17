@@ -284,14 +284,16 @@ uint8_t acl_check_packet(uint8_t acl_no, struct pbuf *p)
 
     uint16_t ip_hdr_len = IPH_HL(iphdr) * 4;
 
-    if (proto == IPPROTO_TCP && payload_len >= offset + ip_hdr_len + sizeof(struct tcp_hdr)) {
-        struct tcp_hdr *tcphdr = (struct tcp_hdr *)(payload + offset + ip_hdr_len);
-        src_port = lwip_ntohs(tcphdr->src);
-        dst_port = lwip_ntohs(tcphdr->dest);
-    } else if (proto == IPPROTO_UDP && payload_len >= offset + ip_hdr_len + sizeof(struct udp_hdr)) {
-        struct udp_hdr *udphdr = (struct udp_hdr *)(payload + offset + ip_hdr_len);
-        src_port = lwip_ntohs(udphdr->src);
-        dst_port = lwip_ntohs(udphdr->dest);
+    /* TCP and UDP both start with the two ports. Do not ask for the whole TCP
+     * header: a sender can cut the first fragment short, and a rule on ports
+     * must still see it. Later fragments carry no ports, only data. */
+    bool first_fragment = (IPH_OFFSET(iphdr) & PP_HTONS(IP_OFFMASK)) == 0;
+    bool has_ports = (proto == IPPROTO_TCP || proto == IPPROTO_UDP) && first_fragment &&
+                     payload_len >= offset + ip_hdr_len + 4;
+    if (has_ports) {
+        const uint8_t *ports = payload + offset + ip_hdr_len;
+        src_port = (uint16_t)(ports[0] << 8 | ports[1]);
+        dst_port = (uint16_t)(ports[2] << 8 | ports[3]);
     }
 
     /* Match against rules under the lock; logging happens after release */
@@ -326,9 +328,8 @@ uint8_t acl_check_packet(uint8_t acl_no, struct pbuf *p)
 
         /* Check ports if rule has port filters */
         if (rule->s_port != 0 || rule->d_port != 0) {
-            /* Rule has port filters - only match TCP/UDP packets */
-            if (proto != IPPROTO_TCP && proto != IPPROTO_UDP) {
-                /* Can't match ports on non-TCP/UDP packets (e.g., ICMP) */
+            /* Rule has port filters - only match packets that have ports */
+            if (!has_ports) {
                 continue;
             }
             if (rule->s_port != 0 && rule->s_port != src_port) {

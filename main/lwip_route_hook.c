@@ -22,6 +22,7 @@
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
+#include "lwip/ip4.h"
 #include "lwip/prot/ip4.h"
 #include "lwip/err.h"
 #include "lwip/tcpip.h"
@@ -187,6 +188,41 @@ static const tailscale_accepted_route_t *find_accepted_route(uint32_t dst_hbo)
     return NULL;
 }
 
+/* The uplink when dst is one of the resolvers in use or the uplink's DHCP
+ * server, else NULL. Only the uplink can reach those. */
+static struct netif *uplink_service_netif(uint32_t dst_hbo, const char **why)
+{
+    uint32_t dst_nbo = lwip_htonl(dst_hbo);
+    struct netif *uplink = find_sta_netif();
+    if (uplink == NULL) return NULL;
+    for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
+        const ip_addr_t *srv = dns_getserver(i);
+        if (srv && IP_IS_V4(srv) && !ip_addr_isany(srv) &&
+            ip4_addr_get_u32(ip_2_ip4(srv)) == dst_nbo) {
+            if (why) *why = "uplink DNS resolver, not a tailnet peer";
+            return uplink;
+        }
+    }
+    struct dhcp *dhcp = netif_dhcp_data(uplink);
+    if (dhcp && !ip_addr_isany_val(dhcp->server_ip_addr) && IP_IS_V4(&dhcp->server_ip_addr) &&
+        ip4_addr_get_u32(ip_2_ip4(&dhcp->server_ip_addr)) == dst_nbo) {
+        if (why) *why = "uplink DHCP server, not a tailnet peer";
+        return uplink;
+    }
+    return NULL;
+}
+
+/* Exit node on, traffic of the router itself: what must stay out of the tunnel.
+ * Public addresses, because control plane and relays keep the tunnel alive. Of
+ * the private ones only the uplink's resolver and DHCP server: hotels often put
+ * them outside the Wi-Fi's own subnet, where the default route (the tunnel)
+ * would take over and name lookups would end at the exit node. */
+static bool self_origin_bypasses_exit(uint32_t dst_hbo)
+{
+    if (!ip_is_rfc1918(dst_hbo)) return true;
+    return find_onlink_netif(dst_hbo) == NULL && uplink_service_netif(dst_hbo, NULL) != NULL;
+}
+
 /* An uplink can live in 100.64.0.0/10 itself, or hand out a resolver from
  * it: Starlink, many LTE/5G routers and some ISPs do. "CGNAT destination ->
  * always the tunnel" then captures traffic only the uplink can carry -- the
@@ -206,9 +242,6 @@ static const tailscale_accepted_route_t *find_accepted_route(uint32_t dst_hbo)
  * for route_explain(). Runs in the TCP/IP thread from the hook. */
 static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
 {
-    ip4_addr_t dst;
-    dst.addr = lwip_htonl(dst_hbo);
-
     /* An unknown peer list (is_tailnet_peer() says yes to everything) must not
      * cost the uplink its own gateway and resolver. */
     bool peers_known = find_wg_netif() != NULL || s_peer_ip_count > 0;
@@ -220,23 +253,7 @@ static struct netif *cgnat_local_exception(uint32_t dst_hbo, const char **why)
         return onlink;
     }
 
-    struct netif *uplink = find_sta_netif();
-    if (uplink == NULL) return NULL;
-    for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
-        const ip_addr_t *srv = dns_getserver(i);
-        if (srv && IP_IS_V4(srv) && !ip_addr_isany(srv) &&
-            ip4_addr_get_u32(ip_2_ip4(srv)) == dst.addr) {
-            if (why) *why = "uplink DNS resolver, not a tailnet peer";
-            return uplink;
-        }
-    }
-    struct dhcp *dhcp = netif_dhcp_data(uplink);
-    if (dhcp && !ip_addr_isany_val(dhcp->server_ip_addr) && IP_IS_V4(&dhcp->server_ip_addr) &&
-        ip4_addr_get_u32(ip_2_ip4(&dhcp->server_ip_addr)) == dst.addr) {
-        if (why) *why = "uplink DHCP server, not a tailnet peer";
-        return uplink;
-    }
-    return NULL;
+    return uplink_service_netif(dst_hbo, why);
 }
 
 /* Sign-in window open (captive_portal.h): everything except tailnet peers and
@@ -764,11 +781,9 @@ struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
                 if (na && ip4_addr_cmp(src, na)) { src_is_self = true; break; }
             }
         }
-        bool is_priv = ip_is_rfc1918(dst_hbo);
         if (src_is_self) {
-            /* CGNAT was already returned in step 1; here we just need
-             * to bypass exit-node for the remaining public space. */
-            if (!is_priv) {
+            /* CGNAT was already returned in step 1. */
+            if (self_origin_bypasses_exit(dst_hbo)) {
                 extern struct netif *netif_list;
                 for (struct netif *n = netif_list; n; n = n->next) {
                     if (netif_is_sta(n) && netif_is_up(n) && netif_is_link_up(n)) {
@@ -783,7 +798,7 @@ struct netif *__wrap_ip4_route_src_hook(const ip4_addr_t *src,
                     }
                 }
             }
-        } else if (!is_priv) {
+        } else if (!ip_is_rfc1918(dst_hbo)) {
             /* Forwarded packet (AP client → public). Steer into the
              * tunnel explicitly — don't fall through to the IDF default
              * which would land on STA (because esp_netif keeps
@@ -892,6 +907,7 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
             return;
         }
         struct netif *wg = find_wg_netif();
+        if (wg == NULL) goto lwip_decides;
         name_netif(wg, out_netif, out_netif_size);
         snprintf(out, out_size,
                  "CGNAT (100.64.0.0/10) → WG tunnel (Phase 1.5c built-in)");
@@ -911,14 +927,7 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
             if ((dst_hbo & mask) ==
                 (tailscale_accepted_routes[i].network & mask)) {
                 struct netif *wg = find_wg_netif();
-                if (wg == NULL) {
-                    bool drop = uplink_forbidden(dst_hbo);
-                    if (!drop) name_netif(find_onlink_netif(dst_hbo), out_netif, out_netif_size);
-                    snprintf(out, out_size, drop
-                             ? "matches an accepted route, tunnel down → dropped"
-                             : "matches an accepted route, tunnel down → on-link (for a sign-in page)");
-                    return;
-                }
+                if (wg == NULL) goto lwip_decides;
                 name_netif(wg, out_netif, out_netif_size);
                 uint32_t nw = tailscale_accepted_routes[i].network;
                 /* Resolve the advertising peer's hostname. */
@@ -986,19 +995,20 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
      * ESP's own DERP/STUN sessions); forwarded public destinations egress
      * via the WG tunnel (the actual exit-node forwarding path). */
     if (tailscale_exit_node_ip != 0) {
-        bool is_priv = ip_is_rfc1918(dst_hbo);
-        if (!is_priv) {
-            if (src_is_self) {
+        if (src_is_self) {
+            if (self_origin_bypasses_exit(dst_hbo)) {
                 for (struct netif *n = netif_list; n; n = n->next) {
                     if (netif_is_sta(n) && netif_is_up(n) && netif_is_link_up(n)) {
                         name_netif(n, out_netif, out_netif_size);
                         snprintf(out, out_size,
-                                 "self-origin public dst → STA "
+                                 "self-origin dst → STA "
                                  "(bypassing exit-node to break chicken-and-egg)");
                         return;
                     }
                 }
-            } else {
+            }
+        } else {
+            if (!ip_is_rfc1918(dst_hbo)) {
                 struct netif *wg = find_wg_netif();
                 if (wg && netif_is_up(wg)) {
                     /* Look up the exit-node peer's hostname. */
@@ -1025,32 +1035,26 @@ void route_explain(uint32_t src_hbo, uint32_t dst_hbo,
         }
     }
 
-    /* 2d. The default route below is the uplink while there is no tunnel:
-     * __wrap_ip_napt_forward drops what may not go there. */
-    if (!src_is_self && netif_is_sta(netif_default) && uplink_forbidden(dst_hbo)) {
+    /* 3. The hook has no opinion: lwIP decides, and __wrap_ip_napt_forward drops
+     * what may not leave through the uplink. Asking the real function keeps this
+     * page honest about interfaces that are down or have no address. */
+lwip_decides: ;
+    ip4_addr_t src;
+    src.addr = lwip_htonl(src_hbo);
+    struct netif *n = ip4_route_src(&src, &dst);
+    if (!src_is_self && netif_is_sta(n) && uplink_forbidden(dst_hbo)) {
         snprintf(out, out_size, "needs the tunnel, which is down → dropped");
         return;
     }
-
-    /* 3. Fall through to subnet match + netif_default (mirrors what
-     * ip4_route() does after our hook returns NULL). */
-    for (struct netif *n = netif_list; n; n = n->next) {
-        const ip4_addr_t *addr = netif_ip4_addr(n);
-        const ip4_addr_t *mask = netif_ip4_netmask(n);
-        if (!addr || !mask || ip4_addr_isany_val(*addr)) continue;
-        if (!netif_is_up(n) || !netif_is_link_up(n)) continue;
-        if ((dst.addr & mask->addr) == (addr->addr & mask->addr)) {
-            name_netif(n, out_netif, out_netif_size);
-            snprintf(out, out_size, "subnet match on %c%c%d's own prefix",
-                     n->name[0], n->name[1], n->num);
-            return;
-        }
+    name_netif(n, out_netif, out_netif_size);
+    if (n != NULL && n != netif_default) {
+        snprintf(out, out_size, "subnet match on %c%c%d's own prefix",
+                 n->name[0], n->name[1], n->num);
+        return;
     }
-    /* 4. netif_default (exit-node mode points it at wg0; otherwise STA). */
-    if (netif_default) {
-        name_netif(netif_default, out_netif, out_netif_size);
+    if (n != NULL) {
         if (tailscale_exit_node_ip != 0 &&
-            netif_default == find_wg_netif()) {
+            n == find_wg_netif()) {
             /* Look up the exit-node peer's hostname. */
             char en_host[40] = "exit-node peer";
             microlink_t *ml = tailscale_get_microlink();

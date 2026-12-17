@@ -9,10 +9,6 @@
  * read one byte past the end -- which is what a malformed/truncated packet
  * at boot does.
  *
- * The default properties hold on the current tree. DNS_PROP_STRICT=1 also
- * runs question_len_truncated, which documents an open, harmless finding; it
- * fails today, on purpose, and is not fixed here.
- *
  * dns_relay.c needs ESP-IDF/lwIP headers, so it is compiled against the
  * stubs in tools/host_tests/stubs. It is #included (not linked) so the
  * static helpers under test are reachable.
@@ -40,12 +36,6 @@
 int64_t stub_now_us = 1000000;
 
 #define DNS_BUF_MAX 320
-
-static bool strict_mode(void)
-{
-    const char *v = getenv("DNS_PROP_STRICT");
-    return v && *v && strcmp(v, "0") != 0;
-}
 
 /* ───────────────────── input generation ───────────────────── */
 
@@ -303,8 +293,6 @@ static bool prop_cache_no_cross_key(prop_rng_t *r)
     return true;
 }
 
-/* ───────────────────── strict: open findings ───────────────────── */
-
 /* dns_resp_ttl on a response of any length, shorter than a header included.
  * It used to read p[3], p[6] and p[7] before checking the length. */
 static bool prop_resp_ttl_short(prop_rng_t *r)
@@ -320,10 +308,8 @@ static bool prop_resp_ttl_short(prop_rng_t *r)
     return true;
 }
 
-/* FINDING (strict only, not fixed here): dns_question_len accepts a truncated
- * question when the buffer ends exactly on a label boundary: it then counts
- * the label bytes as qtype/qclass. E.g. len 17, p[12]=4 -> returns 5 although
- * there is no root terminator and no qtype/qclass. */
+/* A question cut off inside the name is no question. dns_question_len used to
+ * take label bytes for qtype and qclass: len 17, p[12]=4 gave 5. */
 static bool question_complete(const uint8_t *p, int len, int qlen)
 {
     int i = 12;
@@ -367,7 +353,7 @@ int main(void)
     RUN(resp_ttl_short, prop_resp_ttl_short);
     RUN(cache_roundtrip, prop_cache_roundtrip);
     RUN(cache_no_cross_key, prop_cache_no_cross_key);
-    if (strict_mode()) RUN(question_len_truncated, prop_question_len_truncated);
+    RUN(question_len_truncated, prop_question_len_truncated);
 #undef RUN
     return prop_report();
 }

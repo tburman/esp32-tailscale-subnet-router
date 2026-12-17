@@ -172,13 +172,12 @@ static int dns_question_len(const uint8_t *p, int len)
 {
     if (len < 12 + 5) return 0;          /* header + at least root(1) + qtype/qclass(4) */
     int i = 12;
-    while (i < len) {
-        uint8_t c = p[i];
-        if (c == 0) { i += 1 + 4; break; }   /* root label terminator + qtype + qclass */
-        if (c & 0xC0) return 0;              /* compression / reserved in a question */
-        i += 1 + c;
+    while (i < len && p[i] != 0) {
+        if (p[i] & 0xC0) return 0;           /* compression / reserved in a question */
+        i += 1 + p[i];
     }
-    if (i > len) return 0;
+    i += 1 + 4;                              /* root label terminator + qtype + qclass */
+    if (i > len) return 0;                   /* cut off, perhaps inside the name */
     int qlen = i - 12;
     return (qlen >= 5 && qlen <= DNS_CACHE_KEY_MAX) ? qlen : 0;
 }
