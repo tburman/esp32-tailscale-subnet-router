@@ -3153,7 +3153,6 @@ static const httpd_uri_t uri_tailscale_save = {
 static uint32_t s_session_timeout_s;
 static uint32_t session_timeout_clamp(uint32_t v);
 static uint32_t session_remaining_s_for_req(httpd_req_t *req);
-static bool     session_alive(void);
 static void     session_extend_all_alive(void);
 
 static esp_err_t system_handler(httpd_req_t *req)
@@ -4362,18 +4361,6 @@ static void session_timeout_load(void)
     } else {
         s_session_timeout_s = WEB_UI_SESSION_TIMEOUT_DEF_S;
     }
-}
-
-/* Returns the slot index of any non-expired live session, or -1 if
- * the whole table is empty. Used by anonymous endpoints that just
- * want to know "is anyone logged in right now". */
-static bool session_alive(void)
-{
-    uint64_t now = (uint64_t)esp_timer_get_time();
-    for (int i = 0; i < WEB_UI_SESSION_MAX; i++) {
-        if (s_sessions[i].token[0] && now < s_sessions[i].expires_us) return true;
-    }
-    return false;
 }
 
 /* Wipe every slot. Used by password-change and password-clear so a
