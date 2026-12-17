@@ -51,3 +51,30 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
 	"$root/main/log_capture.c" "$root/tools/host_tests/test_log_capture_prop.c" \
 	-o "$out/test_log_capture_prop"
 "$out/test_log_capture_prop"
+# Small functions inside files too big to build here: copied out of the real
+# source (extract_fn FILE NAME), so the shipped code is what runs.
+extract_fn() {
+	awk -v n="$2" '
+		!on && $0 ~ "^[a-z][^;]*[ *]" n "\\(" { on = 1; hit = 1 }
+		on { print }
+		on && /^}/ { exit }
+		END { if (!hit) exit 1 }' "$root/main/$1" ||
+		{ echo "run.sh: $2 not found in main/$1" >&2; exit 1; }
+}
+{
+	extract_fn main.c wifi_set_security_floor
+	extract_fn web_ui.c parse_debug_bssid
+	extract_fn web_ui.c token_equals
+	extract_fn web_ui.c session_find_for_req
+	extract_fn ota.c parse_version_ex
+	extract_fn ota.c prerelease_cmp
+	extract_fn ota.c version_cmp
+	extract_fn tailscale_mtu.c find_wg_netif
+	extract_fn tailscale_mtu.c apply
+	extract_fn tailscale_mtu.c tailscale_mtu_update
+} > "$out/small_fixes.inc"
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+	-I"$out" -I"$root/main" -I"$root/tools/host_tests/stubs_route" \
+	-I"$root/tools/host_tests" "$root/tools/host_tests/test_small_fixes_prop.c" \
+	-o "$out/test_small_fixes_prop"
+"$out/test_small_fixes_prop"

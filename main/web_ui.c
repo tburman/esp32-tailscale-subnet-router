@@ -4420,15 +4420,20 @@ static int session_find_for_req(httpd_req_t *req)
     char hdr[512];
     esp_err_t herr = httpd_req_get_hdr_value_str(req, "Cookie", hdr, sizeof hdr);
     if (herr != ESP_OK && herr != ESP_ERR_HTTPD_RESULT_TRUNC) return -1;
-    const char *p = strstr(hdr, "ts_session=");
-    if (!p) return -1;
-    p += strlen("ts_session=");
     uint64_t now = (uint64_t)esp_timer_get_time();
-    for (int i = 0; i < WEB_UI_SESSION_MAX; i++) {
-        if (!s_sessions[i].token[0])    continue;
-        if (now >= s_sessions[i].expires_us) continue;
-        if (token_equals(p, s_sessions[i].token, strlen(s_sessions[i].token))) {
-            return i;
+    const char *p = hdr;
+    while ((p = strstr(p, "ts_session=")) != NULL) {
+        /* Cookies are shared by everything on this host, whatever the port:
+         * "old_ts_session=" of another app is not ours. */
+        bool ours = p == hdr || p[-1] == ' ' || p[-1] == ';';
+        p += strlen("ts_session=");
+        if (!ours) continue;
+        for (int i = 0; i < WEB_UI_SESSION_MAX; i++) {
+            if (!s_sessions[i].token[0])    continue;
+            if (now >= s_sessions[i].expires_us) continue;
+            if (token_equals(p, s_sessions[i].token, strlen(s_sessions[i].token))) {
+                return i;
+            }
         }
     }
     return -1;

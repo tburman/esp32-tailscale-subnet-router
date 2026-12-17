@@ -68,7 +68,7 @@ static uint32_t prop_u32_below(prop_rng_t *r, uint32_t n)
 static bool prop_bool(prop_rng_t *r) { return (prop_u32(r) & 1u) != 0; }
 
 /* Fill up to max bytes, return how many were written (0..max). */
-static size_t prop_bytes(prop_rng_t *r, uint8_t *buf, size_t max)
+__attribute__((unused)) static size_t prop_bytes(prop_rng_t *r, uint8_t *buf, size_t max)
 {
     size_t n = max ? (size_t)prop_u32_below(r, (uint32_t)(max > 255 ? 255 : max) + 1) : 0;
     for (size_t i = 0; i < n; i++) buf[i] = (uint8_t)prop_u32(r);
@@ -77,7 +77,7 @@ static size_t prop_bytes(prop_rng_t *r, uint8_t *buf, size_t max)
 
 /* Fill with bytes that look like DNS / HTTP / SNMP payloads often enough to
  * reach the interesting branches: mostly printable, sometimes any byte. */
-static size_t prop_text(prop_rng_t *r, char *buf, size_t max)
+__attribute__((unused)) static size_t prop_text(prop_rng_t *r, char *buf, size_t max)
 {
     size_t n = prop_bytes(r, (uint8_t *)buf, max);
     for (size_t i = 0; i < n; i++) {

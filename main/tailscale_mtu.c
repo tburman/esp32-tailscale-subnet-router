@@ -90,14 +90,14 @@ void tailscale_mtu_update(void)
         src = "auto (tailscale tun MTU)";
     }
 
-    /* TCP MSS clamp = MTU - 20 (IP header) - 20 (TCP header). PMTU value
-     * passed to the ICMP "frag needed" path is the IP MTU itself plus
-     * 20 to account for the inner IP header; matches the pre-module
-     * exit-node defaults (1380 / 1440 when MTU was 1420). */
-    uint16_t mss  = (mtu > 40)  ? (mtu - 40)  : 0;
-    uint16_t pmtu = (mtu > 0)   ? (mtu + 20)  : 0;
+    /* TCP MSS clamp = MTU - 20 (IP header) - 20 (TCP header). The PMTU
+     * reported in ICMP "frag needed" is the MTU itself: both count the
+     * whole IP packet. It used to be 20 more, so a client was told 1300,
+     * and ip4_forward() then dropped its 1281..1300-byte packets with a
+     * notice that names no size (lwIP leaves the MTU field 0). */
+    uint16_t mss = (mtu > 40) ? (mtu - 40) : 0;
 
-    apply(mtu, mss, pmtu, src);
+    apply(mtu, mss, mtu, src);
 }
 
 esp_err_t tailscale_mtu_set(ts_mtu_mode_t mode, uint16_t fixed_mtu)

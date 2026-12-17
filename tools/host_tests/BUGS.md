@@ -47,6 +47,18 @@ separate project that is out of scope here.
 | `lan_bypass_never_down` | LAN bypass only picks an interface that is up. | Row 56 (d2b171a). |
 | `addr_classes`, `onlink_longest` | Address ranges are exact; the longest matching prefix wins. | Guards the arithmetic the rest stands on. |
 
+## Tests written (small functions in big files)
+
+`test_small_fixes_prop.c`. `run.sh` copies each function out of the real source at build time. **Shown:** each property fails with its old bug put back.
+
+| property | what it says | bug it catches |
+|---|---|---|
+| `wifi_floor_follows_password` | An open network is joined when the entry has no password, and only then. | Row 04. |
+| `debug_bssid_exact` | Six hex pairs with colons come back as they are; one character off is refused. | Row 61. |
+| `session_survives_other_cookies`, `session_needs_its_own_cookie` | Whatever other cookies come along, the session in the first 512 bytes is found; an expired, wrong, cut or differently named one never is. | Row 70. |
+| `version_order`, `version_order_any_text` | Releases sort as SemVer says, and any text at all still sorts consistently. | Row 108. |
+| `mtu_told_to_clients_fits` | The segment and packet sizes told to clients fit through the tunnel. | Row 77. |
+
 ## Bugs found by these tests
 
 | where | bug | test |
@@ -54,6 +66,8 @@ separate project that is out of scope here.
 | `components/dns_relay/dns_relay.c` `worker_task` | After an upstream timeout the worker kept its socket and took the next packet on it, the late answer to the old question, for the answer to the new one: wrong answer to the client, and cached under the wrong name. It stayed one answer behind from then on. **Fixed:** an answer has to come from the resolver and match the id and the question. | `test_dns_worker_prop.c` (all three properties failed before) |
 | `main/log_capture.c` `__wrap_panic_print_hex` | Shifted the value to 0 before passing it on, so every hex value of a crash dump read `00000000` on the serial console (the web log was right). **Fixed.** | `panic_hex_reaches_console_and_ring` |
 | `components/dns_relay/dns_relay.c` `dns_resp_ttl` | Read the header of a response shorter than one: stale bytes, no crash. **Fixed.** | `resp_ttl_short` |
+| `main/tailscale_mtu.c` `tailscale_mtu_update` | The packet size reported to clients was 20 bytes above the tunnel's (1300, not 1280), so packets of 1281 to 1300 bytes that may not be fragmented were dropped, with a notice from lwIP that names no size. **Fixed.** | `mtu_told_to_clients_fits` |
+| `main/web_ui.c` `session_find_for_req` | Took the first cookie whose name only ends in `ts_session` for its own, so another app's cookie on the same address could log the operator out. **Fixed.** | `session_survives_other_cookies` |
 
 ## Open findings (harmless today, not fixed)
 
@@ -72,7 +86,7 @@ separate project that is out of scope here.
 | 01 | unreleased | Web UI stays zoomed after sign-in on iPhone; reboot banner below nav | (d) UI/CSS | |
 | 02 | unreleased | OTA over Wi-Fi stops with "recv failed" while the partition is erased | (c) needs a real socket that stalls for seconds during flash erase | |
 | 03 | unreleased | Exit node fails closed while the tunnel is down | (b) `uplink_forbidden()` / route decision in `main/lwip_route_hook.c` (~40 lines to separate the address checks from lwIP), security-relevant | `test_route_logic_prop.c` |
-| 04 | unreleased | Networks without a password can be joined | (b) `wifi_set_security_floor()` in `main/main.c` is already a pure function over a `wifi_config_t` (~10 lines to move behind a header), needs the ESP-IDF struct stub | |
+| 04 | unreleased | Networks without a password can be joined | (b) `wifi_set_security_floor()` in `main/main.c`, copied out by `run.sh` | `test_small_fixes_prop.c` |
 | 05 | unreleased | Wi-Fi scan works while no saved network is in range | (c) driver state during a connect attempt | |
 | 06 | unreleased | 431 "Header fields are too long" for long headers (#25) | (c) httpd configuration (`max_req_hdr_len`), needs the HTTP server | |
 | 07 | unreleased | Config guide: hostname goes to the uplink's DHCP server only | (d) docs | |
@@ -129,7 +143,7 @@ separate project that is out of scope here.
 | 58 | 0.1.28 | A stored empty SNMP community disables the listener; one NVS blob | (c) NVS + task start; the "empty community means disabled" decision is trivial | |
 | 59 | 0.1.28 | SNMP settings: four-field form, 255-byte limit, BER varbind buffer | (a) the BER half: `ber_enc_str` etc. in `components/snmp_agent/snmp_agent.c` | `test_snmp_ber_prop.c` |
 | 60 | 0.1.28 | SNMP task leaves the receive loop once disabled | (c) socket closed under the loop | |
-| 61 | 0.1.28 | Radio debug rejects malformed BSSIDs | (b) `parse_debug_bssid()` in `main/web_ui.c` (~25 lines, pure string → MAC) | |
+| 61 | 0.1.28 | Radio debug rejects malformed BSSIDs | (b) `parse_debug_bssid()` in `main/web_ui.c`, copied out by `run.sh` | `test_small_fixes_prop.c` |
 | 62 | 0.1.28 | Read-only SNMPv1/v2c agent | (c) feature | |
 | 63 | 0.1.28 | `CONFIG_LWIP_MAX_SOCKETS` 24 → 26 | (c) build config | |
 | 64 | 0.1.28 | CPU-temperature sampler reads through `snmp_agent_chip_temp_c()` | (c) sensor handle | |
@@ -138,14 +152,14 @@ separate project that is out of scope here.
 | 67 | 0.1.26 | Every reconnect leaked ~15 KB of PSRAM | *microlink* | |
 | 68 | 0.1.25 | Two Tailscale connect tasks could rebuild the same instance | (c) task race; verified with the burst hook | |
 | 69 | 0.1.25 | Reconnect could crash, ~650 KB PSRAM per reconnect | *microlink* | |
-| 70 | 0.1.25 | Long Cookie headers logged the operator out | (b) `token_equals()` in `main/web_ui.c` (~10 lines, pure string) + the 512-byte header buffer; the session table needs stubs | |
+| 70 | 0.1.25 | Long Cookie headers logged the operator out | (b) `session_find_for_req()` and `token_equals()` in `main/web_ui.c`, copied out by `run.sh` | `test_small_fixes_prop.c` |
 | 71 | 0.1.25 | `ap_connect`/`connect_count` are `volatile` | (c) data race between Wi-Fi events, web server and telemetry | |
 | 72 | 0.1.24 | AP subnet advertised by default | (c) route advertisement to the control plane | |
 | 73 | 0.1.24 | `sdkconfig.defaults` pins lwIP limits | (c) build config | |
 | 74 | 0.1.23 | Admin console lost the client version after a reconnect | *microlink* | |
 | 75 | 0.1.22 | Endpoint updates only when the endpoints changed | *microlink* | |
 | 76 | 0.1.22 | One PONG per PING, back to its source | *microlink* | |
-| 77 | 0.1.22 | Exit-node bulk downloads no longer black-hole | (b) `tailscale_mtu_update()` in `main/tailscale_mtu.c` (the clamp is already a small pure function over an int) | |
+| 77 | 0.1.22 | Exit-node bulk downloads no longer black-hole | (b) `tailscale_mtu_update()` in `main/tailscale_mtu.c`, copied out by `run.sh` | `test_small_fixes_prop.c` |
 | 78 | 0.1.21 | DISCO probing backs off like `tailscaled` | *microlink* | |
 | 79 | 0.1.21 | One X25519 per peer, not per DISCO packet | *microlink* | |
 | 80 | 0.1.21 | A dual-homed peer no longer forces a handshake every 3 s | *microlink* | |
@@ -157,7 +171,7 @@ separate project that is out of scope here.
 | 86 | 0.1.20 | Refused registrations say why | *microlink* | |
 | 87 | 0.1.20 | Peers removed by the control plane disappear immediately | *microlink* | |
 | 88 | 0.1.20 | Selecting an exit node no longer black-holes AP clients | (c) live default route and netif state | |
-| 89 | 0.1.20 | Stale crash signatures are not re-sent | (b) the telemetry gate in `main/telemetry.c` (decision over coredump presence + NVS value, ~20 lines) | |
+| 89 | 0.1.20 | Stale crash signatures are not re-sent | (c) the fix is in `app_main()`: a boot without a coredump erases the saved signature. Needs a real coredump partition; telemetry also has no endpoint in this fork | |
 | 90 | 0.1.19 | A dead DERP relay connection recovers | *microlink* | |
 | 91 | 0.1.19 | ACL revocation reaches the device | *microlink* | |
 | 92 | 0.1.19 | Large MapResponses no longer corrupt the stream | *microlink* | |
@@ -170,13 +184,13 @@ separate project that is out of scope here.
 | 99 | 0.1.18 | First-boot AP is discoverable | (d) default SSID | |
 | 100 | 0.1.16 | Exit node establishes reliably | *microlink* | |
 | 101 | 0.1.16 | DNS relay no longer crash-loops at boot | (a) the DNS parsers in `components/dns_relay/dns_relay.c` (`dns_question_len`, `dns_is_std_query`, `dns_resp_ttl`) | `test_dns_relay_prop.c` |
-| 102 | 0.1.16 | Firmware-update check on the beta channel parses | (b) the SemVer compare in `main/ota.c` (~30 lines, pure string) | |
+| 102 | 0.1.16 | Firmware-update check on the beta channel parses | (c) not a version bug: the `/releases` answer outgrew the 32 KB download buffer. Needs the real answer over the network | |
 | 103 | 0.1.9 | Source-NAT advertised routes | (c) feature | |
 | 104 | 0.1.9 | Subnet prefix in the Status cards | (d) UI | |
 | 105 | 0.1.9 | Factory-reset dialog recommends a backup | (d) UI | |
 | 106 | 0.1.9 | Project logo in the header | (d) UI | |
 | 107 | 0.1.9 | Mascot in the Support card | (d) UI | |
-| 108 | 0.1.9 | OTA version compare is pre-release-aware | (b) same SemVer compare as 102 | |
+| 108 | 0.1.9 | OTA version compare is pre-release-aware | (b) `parse_version_ex()` / `version_cmp()` in `main/ota.c`, copied out by `run.sh` | `test_small_fixes_prop.c` |
 | 109 | 0.1.8 | OTA beta channel | (d) setting | |
 | 110 | 0.1.7 | OTA updates are durable (mark the image valid) | (c) needs an OTA partition | |
 | 111 | 0.1.7 | OTA downloads from GitHub Releases succeed | (c) HTTP buffer against a real release asset | |
@@ -184,7 +198,7 @@ separate project that is out of scope here.
 | 113 | 0.1.7 | Crash signatures are debuggable | (d) diagnostics | |
 | 114 | 0.1.7 | AP channel read-only, follows the uplink | (c) radio | |
 | 115 | 0.1.7 | microlink on one maintained line | *microlink* | |
-| 116 | 0.1.7 | Telemetry hardened (integrity check on the hash) | (b) the device-hash builder in `main/telemetry.c` (hex encode + check, ~20 lines) | |
+| 116 | 0.1.7 | Telemetry hardened (integrity check on the hash) | (c) a fixed SHA-256 recipe the collector has to match; nothing to vary. Telemetry has no endpoint in this fork | |
 | 117 | 0.1.7 | Headscale does not work | *microlink* | |
 | 118 | 0.1.7 | Carried over: single radio channel realign after a roam | (c) radio | |
 
