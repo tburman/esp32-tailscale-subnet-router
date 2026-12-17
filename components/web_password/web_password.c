@@ -14,8 +14,8 @@
 #include "web_password.h"
 
 /* Must match the NVS_NAMESPACE define in main/nvs_params.h. Duplicated
- * here so web_password can live as its own component and be required
- * by both main and remote_console without a cycle. */
+ * here so web_password can live as its own component without a
+ * cycle with main. */
 #define PW_NVS_NAMESPACE "tsr"
 #define PW_NVS_KEY       "web_password"
 #define PW_SALT_LEN      16
