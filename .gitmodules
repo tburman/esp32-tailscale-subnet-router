@@ -1,4 +1,4 @@
 [submodule "external/microlink"]
 	path = external/microlink
-	url = https://github.com/Csontikka/microlink.git
-	branch = main
+	url = https://github.com/tburman/microlink.git
+	branch = wg-data-path-perf

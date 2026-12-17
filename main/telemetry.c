@@ -76,7 +76,7 @@ static char              s_chip_buf[16];
 
 static void set_defaults(void)
 {
-    s_state.enabled = true;
+    s_state.enabled = false;
     strncpy(s_state.url, TELEMETRY_DEFAULT_URL, sizeof(s_state.url) - 1);
     s_state.url[sizeof(s_state.url) - 1] = 0;
     strncpy(s_state.key, TELEMETRY_DEFAULT_KEY, sizeof(s_state.key) - 1);
@@ -369,7 +369,10 @@ static esp_err_t do_send(const char *event_type)
 static esp_err_t do_send_with_retry(const char *event_type)
 {
     esp_err_t err = do_send(event_type);
-    if (err == ESP_OK) return ESP_OK;
+    /* Disabled or no URL configured: retrying cannot help. */
+    if (err == ESP_OK || err == ESP_ERR_INVALID_STATE || err == ESP_ERR_INVALID_ARG) {
+        return err;
+    }
 
     for (size_t i = 0; i < TLM_RETRY_BACKOFF_N; i++) {
         uint32_t delay_s = TLM_RETRY_BACKOFF_S[i];

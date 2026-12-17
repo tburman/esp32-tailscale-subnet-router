@@ -1,3 +1,13 @@
+> **Unofficial fork.** This is a fork of
+> [Csontikka/esp32-tailscale-subnet-router](https://github.com/Csontikka/esp32-tailscale-subnet-router).
+> It adds sign-in to hotel and airport Wi-Fi captive portals, a status LED
+> (blinking red = no uplink, red = tunnel down, green = tunnel up), faster
+> WireGuard through an exit node (about 6.8 → 10 Mbit/s download and
+> 9.9 → 12 Mbit/s upload on an ESP32-S3), and per-task CPU diagnostics.
+> Bugs in this fork go to [this fork's issues](https://github.com/tburman/esp32-tailscale-subnet-router/issues),
+> not the upstream project. The original author does not maintain or endorse
+> this fork.
+
 <div align="center">
 
 <img src="assets/logo/banner.png" alt="Tailscale Subnet Router for ESP32-S3" width="100%">
@@ -9,9 +19,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: ESP32-S3](https://img.shields.io/badge/platform-ESP32--S3-7c3aed.svg)](#hardware)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5%2B-e7352c.svg)](https://docs.espressif.com/projects/esp-idf/)
-[![CodeQL](https://github.com/Csontikka/esp32-tailscale-subnet-router/actions/workflows/codeql.yml/badge.svg)](https://github.com/Csontikka/esp32-tailscale-subnet-router/actions/workflows/codeql.yml)
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa.svg?style=plastic&logo=githubsponsors)](https://github.com/sponsors/Csontikka)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-donate-yellow.svg?style=plastic)](https://buymeacoffee.com/csontikka)
 
 </div>
 
@@ -153,8 +160,9 @@ traffic you route through it.)*
 - **Robust by design** — encrypted config backup/restore, OTA updates
   (with an opt-in beta channel for pre-releases), per-sink (console + SD)
   log levels, the AP following the uplink channel on a STA roam without a reboot, and pre-crash log capture.
-- **Anonymous telemetry (on by default, one toggle to opt out)** — a tiny
-  daily payload: a salted one-way device hash + boot/flash counters +
+- **Anonymous telemetry (off and unconfigured in this fork)** — no endpoint
+  is set, so nothing is sent. A URL can be configured in the firmware; the
+  payload is a salted one-way device hash + boot/flash counters +
   firmware/chip/uptime + reboot/crash cause. Never SSIDs, IPs, MACs,
   tailnet, or peers — and fully inspectable in `main/telemetry.c`.
 
@@ -179,8 +187,8 @@ great — but you're on your own there, and PRs are welcome.
 
 ### Board compatibility notes (community-tested)
 
-Real-world results from the field (see [#9](../../issues/9) and
-[#10](../../pull/10) — thanks @bobcroft and @markvovo):
+Real-world results from the field (see [#9](https://github.com/Csontikka/esp32-tailscale-subnet-router/issues/9) and
+[#10](https://github.com/Csontikka/esp32-tailscale-subnet-router/pull/10) — thanks @bobcroft and @markvovo):
 
 | Board | Result |
 |---|---|
@@ -203,7 +211,7 @@ Real-world results from the field (see [#9](../../issues/9) and
 ### 1. Build & flash
 
 ```bash
-git clone --recurse-submodules https://github.com/Csontikka/esp32-tailscale-subnet-router
+git clone --recurse-submodules https://github.com/tburman/esp32-tailscale-subnet-router
 cd esp32-tailscale-subnet-router
 
 # PlatformIO (recommended)
@@ -454,16 +462,19 @@ key); disable it for the tailnet or pre-authorize the node.
 
 ## Telemetry
 
-The device reports a tiny, fully anonymous status payload to a Cloudflare
-Worker — a small JSON on boot, then a heartbeat roughly once a day. **It's
-on by default**, and one toggle in the **About** section (System tab)
-turns it off for good (the choice is saved in NVS). Anyone can verify exactly what it
-does — the whole thing is one function in
+**This fork sends no telemetry.** Telemetry is off by default and no
+endpoint URL or key is configured in the firmware, so a device running this
+build has nowhere to send anything. Turning the toggle on in the web UI
+only changes the saved on/off state; it does not send data without a URL
+set in the firmware. The rest of this section documents the payload shape
+in case someone configures a URL in their own build. Anyone can verify
+exactly what it does — the whole thing is one function in
 [`main/telemetry.c`](main/telemetry.c).
 
-### Exactly what it sends
+### What a configured endpoint would receive
 
-This is the *entire* payload — nothing else leaves the device:
+If a URL is set in the firmware and telemetry is enabled, the device
+would send a small JSON on boot, then a heartbeat roughly once a day:
 
 ```json
 {
@@ -487,6 +498,8 @@ This is the *entire* payload — nothing else leaves the device:
 }
 ```
 
+The fields are:
+
 | Field | Meaning | Example |
 |---|---|---|
 | `dh` | anonymous device ID — 16-hex `SHA-256(WiFi MAC + fixed salt)` plus a 2-hex integrity check (18 hex total). One-way; it can't be turned back into your MAC | `a1b2c3d4e5f6071839` |
@@ -508,28 +521,15 @@ This is the *entire* payload — nothing else leaves the device:
 | `ts` | Tailscale toggle — `up` or `off` (just the switch; **no peers, no tailnet name**) | `up` |
 | `cr` | crash signature — **only** added to a crash report | `StoreProhibited @ ml_derp_tx` |
 
-It **never** sends SSIDs, IP or MAC addresses, tailnet names, peer
-information, or anything you typed into the UI. The device ID is a salted
-one-way hash (`compute_device_hash()` in
+A configured endpoint would never receive SSIDs, IP or MAC addresses,
+tailnet names, peer information, or anything you typed into the UI. The
+device ID is a salted one-way hash (`compute_device_hash()` in
 [`main/telemetry.c`](main/telemetry.c)), so reports can be grouped per
-device without ever identifying one.
+device without identifying one.
 
-### Why it's on by default (a note from the maintainer)
-
-No hidden agenda — the JSON above is literally all of it, and the code is
-right there to check. I'd genuinely appreciate you leaving it on unless
-you have a specific reason not to:
-
-- It's how I'd catch a **mass PANIC** rolling across devices after a bad
-  release — the same crash signature arriving from many `dh`s at once is a
-  five-alarm fire I'd otherwise never see.
-- Fully anonymized, it's the *only* signal I get for **how many people
-  actually run this**. This is a free hobby project; if essentially nobody
-  uses it long-term, that's fair feedback that I shouldn't keep pouring
-  effort in.
-
-Either way it's your call — flip it off in **About → Anonymous telemetry**
-(System tab) and the device never phones home again.
+The toggle is in **About → Anonymous telemetry** (System tab). In this
+fork it is off by default and has no endpoint, so it has no effect on
+network traffic unless a URL is built into the firmware.
 
 ## Security
 
@@ -559,11 +559,12 @@ guidelines, and **[docs/TESTING.md](docs/TESTING.md)** for the test harness.
 
 ## Support
 
-Found a bug or have an idea? Open an
-[issue](https://github.com/Csontikka/esp32-tailscale-subnet-router/issues).
-If this firmware saved you a router purchase or an afternoon of
-debugging, you can chip in:
-[buy me a coffee](https://buymeacoffee.com/csontikka) ☕ or [sponsor me on GitHub](https://github.com/sponsors/Csontikka)
+Found a bug in this fork or have an idea? Open an
+[issue](https://github.com/tburman/esp32-tailscale-subnet-router/issues).
+This fork builds on the original author's work. If you want to support them,
+you can chip in via
+[buy me a coffee](https://buymeacoffee.com/csontikka) ☕ or [sponsor on GitHub](https://github.com/sponsors/Csontikka).
+
 
 <p align="center">
   <picture>

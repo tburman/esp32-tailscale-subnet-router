@@ -14,10 +14,14 @@
  *
  *   "flash" + "boot" the first time, then "heartbeat" every 24 h.
  *
+ * This fork ships with tm_enabled == 0 and an empty URL and key, so
+ * nothing is sent until the operator sets a URL and opts in.
+ *
  * What it does NOT do:
  *   - Send the raw MAC. Only SHA-256(MAC || salt)[0..7] in hex.
  *   - Send WiFi SSID, IP addresses, or any client/peer identifying info.
- *   - Send anything if tm_enabled == 0 (opt-out from /config).
+ *   - Send anything if tm_enabled == 0 (opt-out from /config) or the URL
+ *     is empty.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -31,8 +35,8 @@
 extern "C" {
 #endif
 
-#define TELEMETRY_DEFAULT_URL "https://esp32-tailscale-telemetry.csontikka.workers.dev/v1/event"
-#define TELEMETRY_DEFAULT_KEY "9f8f78c783d95fd53d14b7466bcbc9e2"
+#define TELEMETRY_DEFAULT_URL ""
+#define TELEMETRY_DEFAULT_KEY ""
 
 #define TELEMETRY_URL_MAXLEN   160
 #define TELEMETRY_KEY_MAXLEN    48

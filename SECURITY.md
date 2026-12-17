@@ -9,12 +9,14 @@ web-UI authentication bypass, or any other concern that affects the safety of a
 device running this code — please report it privately rather than opening a
 public issue.
 
-**Preferred channel:** use GitHub's [private vulnerability reporting](https://github.com/Csontikka/esp32-tailscale-subnet-router/security/advisories/new)
-on this repository. This creates a private security advisory that only the
+**Preferred channel:** use GitHub's [private vulnerability reporting](https://github.com/tburman/esp32-tailscale-subnet-router/security/advisories/new)
+on this fork. This creates a private security advisory that only the
 maintainer and invited collaborators can see.
 
-If that isn't available to you, you can also email the maintainer directly (see
-the GitHub profile at [@Csontikka](https://github.com/Csontikka)).
+If the issue is in the upstream code, please also report it to
+[Csontikka/esp32-tailscale-subnet-router](https://github.com/Csontikka/esp32-tailscale-subnet-router/security/advisories/new).
+If private reporting isn't available to you there, the upstream maintainer can
+be reached through [their GitHub profile](https://github.com/Csontikka).
 
 Please include:
 
@@ -31,7 +33,7 @@ issue, and coordinate a fix and disclosure timeline.
 
 ## Scope
 
-This repository is the **ESP-IDF firmware** for the router (AP/STA NAT, web UI,
+This fork is the **ESP-IDF firmware** for the router (AP/STA NAT, web UI,
 ACL firewall, DHCP/DNS, etc.). The Tailscale-compatible WireGuard userspace
 stack lives in the [microlink](https://github.com/Csontikka/microlink)
 submodule — if the vulnerability is in the DISCO/DERP/magicsock/WireGuard
