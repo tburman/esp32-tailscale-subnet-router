@@ -290,17 +290,17 @@ static bool prop_u32_roundtrip(prop_rng_t *r)
 }
 
 /* ber_put_len and ber_get_len are inverses for every length up to 0xffff,
- * and a short buffer is refused without writing.
+ * and a short buffer or a longer length is refused.
  */
 static bool prop_len_roundtrip(prop_rng_t *r)
 {
-    int len = (int)prop_u32_below(r, 0x10000);
+    int len = (int)prop_u32_below(r, 0x20000);
     int cap = (int)prop_u32_below(r, 5);
     uint8_t buf[4];
     int n = ber_put_len(buf, cap, len);
     int need = len < 0x80 ? 1 : len <= 0xff ? 2 : 3;
 
-    if (cap < need) {
+    if (len > 0xffff || cap < need) {
         prop_check(n == 0);
         return true;
     }
@@ -351,13 +351,67 @@ static bool prop_dec_oid_bounded(prop_rng_t *r)
 
     if (ber_dec_oid(buf, (int)n, arc, &an, maxn)) {
         prop_check(an >= 2 && an <= maxn);
-        /* SUSPICIOUS (not this test's bug): BER splits the first
-         * subidentifier at 80, so a first byte >= 0x80 should decode
-         * as 2.arc[1], but the code does b[0] / 40 and b[0] % 40, which
-         * yields arc[0] in 2..6 for such bytes. Only assert what the
-         * code can produce, so this property stays about bounds. */
-        prop_check(arc[0] <= 255 / 40);
+        /* X.690 8.19.4: the first arc is 0, 1 or 2, and only 2 has a
+         * second arc of 40 or more. */
+        prop_check(arc[0] <= 2);
+        prop_check(arc[0] == 2 || arc[1] < 40);
     }
+    return true;
+}
+
+/* The worked example of X.690 8.19.5: {2 999 3} is 88 37 03. */
+static bool prop_oid_x690_example(prop_rng_t *r)
+{
+    (void)r;
+    static const uint32_t arc[] = { 2, 999, 3 };
+    static const uint8_t want[] = { 0x06, 0x03, 0x88, 0x37, 0x03 };
+    uint8_t out[16];
+    prop_check(ber_enc_oid(out, (int)sizeof out, arc, 3) == (int)sizeof want);
+    prop_check(memcmp(out, want, sizeof want) == 0);
+
+    uint32_t back[MAX_OID];
+    int bn = 0;
+    prop_check(ber_dec_oid(want + 2, 3, back, &bn, MAX_OID));
+    prop_check(bn == 3 && back[0] == 2 && back[1] == 999 && back[2] == 3);
+    return true;
+}
+
+/* A subidentifier with a leading 0x80 octet (X.690 8.19.2) or one that
+ * does not fit 32 bits is refused rather than read as some other number.
+ */
+static bool prop_dec_oid_rejects_bad_subid(prop_rng_t *r)
+{
+    (void)r;
+    static const uint8_t padded[]  = { 0x2b, 0x80, 0x01 };
+    static const uint8_t over32[]  = { 0x2b, 0x90, 0x80, 0x80, 0x80, 0x00 };   /* 2^32 */
+    static const uint8_t max32[]   = { 0x2b, 0x8f, 0xff, 0xff, 0xff, 0x7f };   /* 2^32 - 1 */
+    uint32_t arc[MAX_OID];
+    int an = 0;
+    prop_check(!ber_dec_oid(padded, (int)sizeof padded, arc, &an, MAX_OID));
+    prop_check(!ber_dec_oid(over32, (int)sizeof over32, arc, &an, MAX_OID));
+    prop_check(ber_dec_oid(max32, (int)sizeof max32, arc, &an, MAX_OID));
+    prop_check(an == 3 && arc[2] == UINT32_MAX);
+    return true;
+}
+
+/* An OID the encoder cannot hold is refused: more arcs than MAX_OID with
+ * the widest values, or a first pair X.690 cannot express.
+ */
+static bool prop_enc_oid_refuses_unencodable(prop_rng_t *r)
+{
+    uint32_t arc[64];
+    for (size_t i = 0; i < 64; i++) arc[i] = UINT32_MAX;
+    arc[0] = 1; arc[1] = 3;
+    uint8_t out[512];
+    int n = MAX_OID + 1 + (int)prop_u32_below(r, 64 - MAX_OID);
+    prop_check(ber_enc_oid(out, (int)sizeof out, arc, n) == 0);
+
+    uint32_t bad[3] = { 3 + prop_u32_below(r, 100), 0, 1 };
+    prop_check(ber_enc_oid(out, (int)sizeof out, bad, 3) == 0);
+    uint32_t bad2[3] = { prop_u32_below(r, 2), 40 + prop_u32_below(r, 1000), 1 };
+    prop_check(ber_enc_oid(out, (int)sizeof out, bad2, 3) == 0);
+    uint32_t bad3[3] = { 2, UINT32_MAX - 79 + prop_u32_below(r, 80), 1 };
+    prop_check(ber_enc_oid(out, (int)sizeof out, bad3, 3) == 0);
     return true;
 }
 
@@ -367,7 +421,8 @@ static bool prop_oid_roundtrip(prop_rng_t *r)
     uint32_t arc[MAX_OID];
     int n = 2 + (int)prop_u32_below(r, MAX_OID - 1);
     arc[0] = prop_u32_below(r, 3);
-    arc[1] = prop_u32_below(r, 40);
+    uint32_t second_max = prop_bool(r) ? 1000 : UINT32_MAX - 80;   /* small ones too */
+    arc[1] = prop_u32_below(r, arc[0] < 2 ? 40 : second_max);
     for (int i = 2; i < n; i++) arc[i] = prop_u32(r);
 
     uint8_t out[200];
@@ -439,6 +494,78 @@ static bool prop_pdu_garbage(prop_rng_t *r)
     return true;
 }
 
+/* ───────────────── whole requests ───────────────── */
+
+/* An OID TLV, written here from X.690 rather than by ber_enc_oid. */
+static size_t test_oid_tlv(uint8_t *out, const uint32_t *arc, int n)
+{
+    size_t len = 0;
+    uint8_t body[96];
+    for (int i = 1; i < n; i++) {
+        uint32_t v = i == 1 ? 40 * arc[0] + arc[1] : arc[i];
+        uint8_t sub[5]; int sn = 0;
+        do { sub[sn++] = v & 0x7f; v >>= 7; } while (v);
+        while (sn--) body[len++] = sub[sn] | (sn ? 0x80 : 0);
+    }
+    out[0] = 0x06; out[1] = (uint8_t)len;
+    memcpy(out + 2, body, len);
+    return 2 + len;
+}
+
+/* A v2c request with one varbind for community "public". */
+static int test_request(uint8_t *out, uint8_t pdu_tag, const uint32_t *arc, int n)
+{
+    uint8_t oid[100];
+    size_t ol = test_oid_tlv(oid, arc, n);
+    size_t vb = ol + 2, list = vb + 2, pdu = 9 + list + 2;   /* content lengths */
+    size_t k = 0;
+    out[k++] = 0x30; out[k++] = (uint8_t)(3 + 8 + 2 + pdu);
+    out[k++] = 0x02; out[k++] = 1; out[k++] = 1;                       /* v2c */
+    memcpy(out + k, "\x04\x06public", 8); k += 8;
+    out[k++] = pdu_tag; out[k++] = (uint8_t)pdu;
+    memcpy(out + k, "\x02\x01\x2a\x02\x01\x00\x02\x01\x00", 9); k += 9;
+    out[k++] = 0x30; out[k++] = (uint8_t)list;
+    out[k++] = 0x30; out[k++] = (uint8_t)vb;
+    memcpy(out + k, oid, ol); k += ol;
+    out[k++] = 0x05; out[k++] = 0x00;
+    return (int)k;
+}
+
+static bool reply_names(const uint8_t *rep, int n, const uint32_t *arc, int an)
+{
+    uint8_t want[100];
+    size_t wl = test_oid_tlv(want, arc, an);
+    for (int i = 0; i + (int)wl <= n; i++)
+        if (memcmp(rep + i, want, wl) == 0) return true;
+    return false;
+}
+
+/* Through the request handler: a GET of each MIB row answers with that
+ * row's OID, and GETNEXT from the one before walks the rows in order. */
+static bool prop_requests_walk_the_mib(prop_rng_t *r)
+{
+    size_t rows = sizeof s_mib / sizeof s_mib[0];
+    size_t i = prop_u32_below(r, (uint32_t)rows);
+    uint8_t req[200], rep[2048];
+    snmp_buffers_t *buf = heap_caps_malloc(sizeof *buf, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    prop_check(buf != NULL);
+
+    int ql = test_request(req, 0xa0, s_mib[i].oid.arc, s_mib[i].oid.n);
+    int n = process_pdu(req, ql, rep, (int)sizeof rep, "public", buf);
+    bool got = n > 0 && reply_names(rep, n, s_mib[i].oid.arc, s_mib[i].oid.n);
+
+    static const uint32_t start[] = { 1, 3 };
+    const uint32_t *from = i ? s_mib[i - 1].oid.arc : start;
+    int from_n = i ? s_mib[i - 1].oid.n : 2;
+    ql = test_request(req, 0xa1, from, from_n);
+    int m = process_pdu(req, ql, rep, (int)sizeof rep, "public", buf);
+    bool next = m > 0 && reply_names(rep, m, s_mib[i].oid.arc, s_mib[i].oid.n);
+    heap_caps_free(buf);
+    prop_check(got);
+    prop_check(next);
+    return true;
+}
+
 int main(void)
 {
     PROP_RUN("enc_str_stays_in_bounds", prop_enc_str_stays_in_bounds);
@@ -448,7 +575,11 @@ int main(void)
     PROP_RUN("tlv_bounded",             prop_tlv_bounded);
     PROP_RUN("dec_oid_bounded",         prop_dec_oid_bounded);
     PROP_RUN("oid_roundtrip",           prop_oid_roundtrip);
+    PROP_RUN("oid_x690_example",        prop_oid_x690_example);
+    PROP_RUN("dec_oid_rejects_bad_subid", prop_dec_oid_rejects_bad_subid);
+    PROP_RUN("enc_oid_refuses_unencodable", prop_enc_oid_refuses_unencodable);
     PROP_RUN("seq_hdr",                 prop_seq_hdr);
     PROP_RUN("pdu_garbage",             prop_pdu_garbage);
+    PROP_RUN("requests_walk_the_mib",   prop_requests_walk_the_mib);
     return prop_report();
 }
