@@ -436,7 +436,7 @@ static int ber_put_len(uint8_t *b, int cap, int len)
         if (cap < 2) return 0;
         b[0] = 0x81; b[1] = (uint8_t)len; return 2;
     }
-    if (cap < 3) return 0;
+    if (len > 0xffff || cap < 3) return 0;   /* ber_get_len reads no longer form */
     b[0] = 0x82; b[1] = (len >> 8) & 0xff; b[2] = len & 0xff; return 3;
 }
 
@@ -514,16 +514,18 @@ static int ber_enc_octstr(uint8_t *b, int cap, const uint8_t *bytes, int n)
     return tot;
 }
 
+/* X.690 8.19: the first two arcs share one subidentifier, 40 * arc[0] +
+ * arc[1], with arc[0] in 0..2 and arc[1] below 40 unless arc[0] is 2. Each
+ * subidentifier is base 128, high bit set on all but its last octet. */
 static int ber_enc_oid(uint8_t *b, int cap, const uint32_t *arc, int n)
 {
-    if (n < 2) return 0;
-    uint8_t tmp[128]; int tlen = 0;
-    tmp[tlen++] = (uint8_t)(40 * arc[0] + arc[1]);
-    for (int i = 2; i < n; i++) {
-        uint32_t v = arc[i];
-        if (v < 0x80) { tmp[tlen++] = (uint8_t)v; continue; }
+    if (n < 2 || n > MAX_OID || arc[0] > 2) return 0;
+    if (arc[0] < 2 ? arc[1] >= 40 : arc[1] > UINT32_MAX - 80) return 0;
+    uint8_t tmp[(MAX_OID - 1) * 5]; int tlen = 0;   /* 5 octets hold 32 bits */
+    for (int i = 1; i < n; i++) {
+        uint32_t v = i == 1 ? 40 * arc[0] + arc[1] : arc[i];
         uint8_t sub[5]; int sn = 0;
-        while (v) { sub[sn++] = (uint8_t)(v & 0x7f); v >>= 7; }
+        do { sub[sn++] = (uint8_t)(v & 0x7f); v >>= 7; } while (v);
         for (int j = sn - 1; j >= 0; j--)
             tmp[tlen++] = sub[j] | (j > 0 ? 0x80 : 0);
     }
@@ -540,11 +542,19 @@ static int ber_dec_oid(const uint8_t *b, int len, uint32_t *arc, int *n_out, int
 {
     if (len == 0 || maxn < 2) return 0;
     int n = 0;
-    arc[n++] = b[0] / 40;
-    arc[n++] = b[0] % 40;
-    for (int i = 1; i < len; ) {
+    for (int i = 0; i < len; ) {
+        if (b[i] == 0x80) return 0;              /* padded subidentifier */
         uint32_t v = 0;
-        do { if (i >= len) return 0; v = (v << 7) | (b[i] & 0x7f); } while (b[i++] & 0x80);
+        do {
+            if (i >= len || v > UINT32_MAX >> 7) return 0;
+            v = (v << 7) | (b[i] & 0x7f);
+        } while (b[i++] & 0x80);
+        if (n == 0) {                             /* first two arcs */
+            uint32_t a0 = v < 80 ? v / 40 : 2;
+            arc[n++] = a0;
+            arc[n++] = v - 40 * a0;
+            continue;
+        }
         if (n >= maxn) return 0;
         arc[n++] = v;
     }
