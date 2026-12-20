@@ -24,7 +24,7 @@
 
 ---
 
-> **Status — early access (`v0.1.44`).** Runs daily on the reference
+> **Status — early access (`v0.2.0`).** Runs daily on the reference
 > ESP32-S3 hardware and the core paths (WiFi NAT, Tailscale subnet
 > routing, DERP fallback, exit nodes, firewall) are exercised
 > continuously. Treat it as a capable hobby build, not a hardened
@@ -89,11 +89,15 @@ touch the router. That's exactly where this fits.
 ## What it's for — and what it isn't
 
 This is a **micro-controller** doing userspace encryption and NAT on a
-single shared 2.4 GHz radio. Its job is **reach, not throughput** — size
-your expectations accordingly.
+single shared 2.4 GHz radio. Expect about **10 Mbit/s** through an exit
+node, shared by every client on its access point.
 
 **✅ What it's for**
 
+- **Travel.** Join hotel, airport or rental Wi-Fi, sign in to its
+  captive portal through the router, and your phone and laptop go out
+  through your own exit node. Browsing, email, messaging, maps, and SSH
+  or remote desktop to your own machines fit comfortably.
 - IoT / home-automation gear: **sensors, smart switches, plugs,
   thermostats**, energy/environmental monitors, ESPHome / Zigbee / MQTT
   bridges — anything small and low-bandwidth.
@@ -104,17 +108,19 @@ your expectations accordingly.
 
 **🚫 What it's not for**
 
-- Being the everyday internet uplink for your **phone or laptop**.
-- **Streaming, video calls, or watching a camera feed in high resolution.**
-- Large downloads, backups, OTA images for other devices — anything
-  bandwidth-heavy.
-- A general-purpose VPN gateway for fast clients.
+- **Large downloads**: backups, OS updates, big files. 1 GB takes about
+  14 minutes at 10 Mbit/s.
+- **4K streaming**, or several people streaming video at once.
+- Clients that expect their full Wi-Fi speed. The router's CPU is the
+  limit: at 10 Mbit/s one of its two cores is about 86% busy.
 
-Real-world throughput through the tunnel runs **roughly 0.3–1.4 Mbit/s**,
-depending on the path — plain STA routing is at the top of that range, a
-**direct** exit node in the middle, and a **DERP-relayed** exit node at
-the bottom. Plenty for switches and sensors, not for media. If you need
-real bandwidth, put a Raspberry Pi (or similar) on that job instead. *(Configuring the device from a
+Measured through an exit node on the reference ESP32-S3, with one AP
+client on a direct path: about **9.4 Mbit/s download and 12.3 Mbit/s
+upload**, and 6–10 Mbit/s download in a recheck of v0.2.0. A path
+relayed through DERP is slower. Neither it, subnet routing to tailnet
+peers, nor plain NAT without the tunnel has been measured since the
+WireGuard speed work. A weak 2.4 GHz link to the uplink lowers all of
+them. If you need more, put a Raspberry Pi (or similar) on that job. *(Configuring the device from a
 phone or laptop browser is of course fine — that's just the admin UI, not
 traffic you route through it.)*
 
@@ -432,8 +438,14 @@ The device fetches the server's Noise public key from `/key?v=88` and
 reads the initial netmap from the streaming long-poll, matching what
 current Headscale versions require.
 
-`tailnet lock` is not supported (the device cannot sign its own node
-key); disable it for the tailnet or pre-authorize the node.
+With **tailnet lock** on, join the device with a plain auth key, then
+sign it from a node that holds a trusted lock key:
+`tailscale lock sign nodekey:…`, with the node key that
+`tailscale lock status` lists under the locked-out nodes. A pre-signed
+auth key does not fit, because the device stores at most 95 characters.
+The device stays signed through reboots and updates; it has to be signed
+again only after it rejoins as a new node (deleted from the admin
+console, or its storage wiped).
 
 ## Known limitations
 
@@ -442,14 +454,16 @@ key); disable it for the tailnet or pre-authorize the node.
   the softAP follows it in place; AP clients stay associated and see a
   few seconds of gap while the uplink re-associates, and the tunnel
   reconnects. No reboot is involved.
-- **Throughput.** This is an MCU doing userspace crypto + NAT; expect
-  roughly **0.3–1.4 Mbit/s** through the tunnel (plain STA highest, direct
-  exit node mid, DERP-relayed exit node lowest), not gigabit. Plenty for
-  IoT and remote-admin traffic.
+- **Throughput.** This is an MCU doing userspace crypto + NAT: about
+  **10 Mbit/s** through a direct exit node, shared by all AP clients,
+  and less through a DERP relay. See
+  [What it's for](#what-its-for--and-what-it-isnt).
 - **Exit node fails closed.** By design — when a selected exit node is
   unreachable, AP-client internet traffic stops rather than leaking to
   the local uplink. Clear the exit node to restore direct internet.
-- **Tailnet lock unsupported.** Headscale over HTTPS needs a public-CA
+- **Tailnet lock needs a manual signature** each time the device joins
+  as a new node; see [Tailscale & Headscale](#tailscale--headscale).
+- **Headscale over HTTPS** needs a public-CA
   certificate (self-signed is rejected).
 - **No post-quantum key exchange.** Tailscale 1.106 and later add an
   ML-KEM-768 step to the handshake between two clients that both support
