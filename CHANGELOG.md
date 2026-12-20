@@ -6,13 +6,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-20
+
+First release of this unofficial fork. It adds sign-in to hotel and airport Wi-Fi, a status LED, faster WireGuard through an exit node and per-task CPU figures, on top of upstream 0.1.44. Device-tested on the ESP32-S3 reference router: sign-in against a test portal (start behind the page, sign-in, session expiry, stopping by hand), firewall rules against fragments, the exit node behind a resolver outside the WiFi's subnet, and exit-node downloads from an AP client at up to 10 Mbit/s. Not covered by a device test: a real hotel portal, portals that ask for a room number or only load over https, and OTA from 0.1.44.
+
 ### Added
+- **Status LED.** The on-board WS2812 blinks red without an uplink address, stays red while the tunnel is down and turns green when it is up. The pin defaults to 48 (DevKitC-1) and is set or turned off (-1) in System → Device; `/api/status` reports it.
+- **Per-task CPU time in `/api/system/diag`.** Each task reports its run time and core, with `rt_now_us`, so two samples give the load per task and per core.
 - **Sign-in pages on hotel and airport Wi-Fi (captive portals).** The router detects a sign-in page on the uplink and allows sign-in for at most 10 minutes, during which clients reach it directly instead of through the exit node, which cannot come up before the sign-in. That time ends when the internet works, and the tunnel reconnects at once. New banner on the Status page, settings under Network → Wi-Fi sign-in, `/api/captive`. While a sign-in is pending the DNS forwarder uses the uplink's resolver and caches nothing.
+
+### Changed
+- **Faster WireGuard through an exit node** (microlink). Bursts are received without a `select()` per packet, ChaCha20-Poly1305 takes 270 µs instead of 440 µs per 1424-byte packet, and the WireGuard task wakes for each packet instead of every 10 ms. One AP client through an exit node: download 6.8 → 9.4 Mbit/s, upload 9.9 → 12.3 Mbit/s.
+- **The remote console (TCP REPL) is removed.** Nothing could turn it on, and it held 8 KB of internal RAM from boot.
+- **The status LED and its driver use 1.6 KB of internal RAM**, not 7.6 KB.
 
 ### Fixed
 - **The web UI no longer stays zoomed after signing in on an iPhone, and the pending-reboot banner sits below the top nav.** iOS Safari zooms into form controls below 16px, so the login and setup fields and other controls now use 16px at widths up to 768px; the banner sticks at `--nav-h` plus the small gap instead of under the 48px nav.
 - **Uploading firmware over WiFi no longer stops with "recv failed".** Erasing the update partition stalls WiFi for seconds, the sender's TCP backs off past the web server's receive timeout, which ended the upload. It now waits through up to six timeouts in a row.
-- **The exit node now fails closed while the tunnel is down.** Before the tunnel interface existed (booting behind a sign-in page, reconnecting), client traffic fell through to the default route and left through the uplink unprotected. The same applied to tailnet peers and accepted subnet routes, whose table was also wiped on every reconnect. Such traffic is now dropped (accepted routes once the router has been connected since boot).
 - **Networks without a password can be joined.** The scan threshold was WPA2 for every network, so an open one was never considered. An entry with a password still refuses an open network of the same name.
 - **The WiFi scan works while no saved network is in range.** The STA was always in the middle of a connect attempt, during which the driver refuses to scan; the reconnect loop now pauses for the scan.
 - **Web UI requests with long headers are no longer refused with "431 Header fields are too long"** (#25, reported by NHKirst). All headers of a request share one limit. It was whatever the ESP-IDF version of the build defaulted to: 1024 B in the release binaries, 512 B in a build from source with an older ESP-IDF, where an ordinary browser request to save settings could exceed it. A Chrome request is about 670–730 B, and more when the browser holds other cookies for the same address. The limit is now 2048 B in every build.
@@ -23,6 +33,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **Firewall rules on a port can no longer be avoided with fragments.** A TCP packet whose first fragment was shorter than the TCP header got past a deny rule on its port. The data of later fragments was also taken for port numbers.
 - **The exit node works on networks whose DNS server has a private address outside the WiFi's own subnet**, as some hotels have. The router's own lookups went into the tunnel and ended at the exit node, so the control plane could not be found.
 - **The route lookup page names the interface a packet really takes** in the cases where it did not, such as before the tunnel is up.
+- **The SNMP agent reads and writes OIDs as X.690 says.** OIDs from 2.40 up were read wrong, subidentifiers above 32 bits wrapped around, nothing bounded an encoded OID's length, and a length above 65535 lost its upper bits. No wrong answer is known from the agent's own MIB.
 
 ### Documentation
 - Configuration guide: the hostname is sent to the uplink's DHCP server only; the device does not answer mDNS queries (#25).
@@ -554,7 +565,8 @@ from a built-in web UI.
 - **Headscale is untested**; only hosted Tailscale has been validated.
 - Tailnet lock is unsupported.
 
-[Unreleased]: https://github.com/Csontikka/esp32-tailscale-subnet-router/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/tburman/esp32-tailscale-subnet-router/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/tburman/esp32-tailscale-subnet-router/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Csontikka/esp32-tailscale-subnet-router/releases/tag/v0.1.9
 [0.1.8]: https://github.com/Csontikka/esp32-tailscale-subnet-router/releases/tag/v0.1.8
 [0.1.7]: https://github.com/Csontikka/esp32-tailscale-subnet-router/releases/tag/v0.1.7
